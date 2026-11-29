@@ -45,7 +45,7 @@ import {
   completedUnscheduledTasksDue,
   isArrangementDone,
   isArrangementPending,
-  hasCompletedAncestor,
+  hasCompletedTaskAncestor,
   schedulableTodayTasks,
   unscheduledTasksDue,
 } from "../domain/operations";
@@ -103,6 +103,7 @@ const search = ref("");
 const importanceFilter = ref<Task["importance"] | "all">("all");
 const typeFilter = ref<"all" | "single" | "repeated">("all");
 const completionFilter = ref<"all" | "done" | "incomplete">("all");
+const completionFilterControl = ref<HTMLSelectElement | null>(null);
 const {
   managing: selecting,
   count: selectedCount,
@@ -219,6 +220,19 @@ const taskRows = computed(() =>
     const undo = repeat?.undo;
     const due = undo ?? (repeat?.canComplete ? repeat.target : null);
     const sourceId = store.recurrences.get(row.item.id)?.sourceId;
+    const checked = row.item.status === "done";
+    const checkbox = due
+      ? { date: due, checked: Boolean(undo), disabled: false }
+      : sourceId
+        ? null
+        : {
+            date: null,
+            checked,
+            disabled:
+              row.item.status === "abandoned" ||
+              (checked &&
+                hasCompletedTaskAncestor(tasksById.value, row.item.id)),
+          };
     const inheritedCompletion =
       sourceId && sourceId !== row.item.id
         ? repeatStatuses.value.get(sourceId)?.undo
@@ -234,7 +248,7 @@ const taskRows = computed(() =>
       repeat,
       doneToday,
       doneThisRound: Boolean(undo || inheritedCompletion),
-      checkbox: due ? { date: due, checked: Boolean(undo) } : null,
+      checkbox,
     };
   }),
 );
@@ -268,14 +282,18 @@ const schedulableTodayIds = computed(
     new Set(schedulableTodayTasks(store.state, date.value).map(({ id }) => id)),
 );
 const schedulingToday = ref(false);
-async function setDueTaskDone(
-  taskId: string,
-  done: boolean,
-  keyboard: boolean,
-) {
+async function setTaskDone(taskId: string, done: boolean, keyboard: boolean) {
+  const source = view.value;
   try {
     await store.dispatch({ type: "setTaskDone", taskId, done });
-    if (keyboard) await focusStageControl(taskId);
+    if (!keyboard) return;
+    if (source === "today") {
+      await focusStageControl(taskId);
+    } else {
+      await nextTick();
+      if (view.value === source && document.activeElement === document.body)
+        completionFilterControl.value?.focus();
+    }
   } catch {
     // The workspace displays the failure and reloads the latest data.
   }
@@ -963,7 +981,7 @@ async function energy(event: Event) {
                   :aria-label="`完成任务：${task.title}`"
                   :aria-pressed="false"
                   :data-stage-task-id="task.id"
-                  @click="setDueTaskDone(task.id, true, $event.detail === 0)"
+                  @click="setTaskDone(task.id, true, $event.detail === 0)"
                 >
                   <Square :size="17" />
                 </button>
@@ -1002,11 +1020,11 @@ async function energy(event: Event) {
                 <button
                   class="check"
                   type="button"
-                  :disabled="hasCompletedAncestor(store.state, task.id)"
+                  :disabled="hasCompletedTaskAncestor(tasksById, task.id)"
                   :aria-label="`恢复任务：${task.title}`"
                   :aria-pressed="true"
                   :data-stage-task-id="task.id"
-                  @click="setDueTaskDone(task.id, false, $event.detail === 0)"
+                  @click="setTaskDone(task.id, false, $event.detail === 0)"
                 >
                   <Check :size="17" />
                 </button>
@@ -1080,6 +1098,7 @@ async function energy(event: Event) {
               v-if="view === 'all'"
               v-model="completionFilter"
               class="task-list-filter"
+              ref="completionFilterControl"
               aria-label="按完成状态筛选"
             >
               <option value="all">全部状态</option>
@@ -1129,10 +1148,21 @@ async function energy(event: Event) {
               class="check task-list-check"
               role="checkbox"
               :aria-checked="checkbox.checked"
-              :aria-disabled="Boolean(changingRepeatId)"
-              :aria-label="`${task.title}的本轮完成状态`"
-              :title="`${checkbox.checked ? '撤销完成' : repeat?.overdue ? '补完成' : '完成'} · ${checkbox.date}`"
-              @click="setRepeatDone(task.id, checkbox.date, !checkbox.checked)"
+              :disabled="checkbox.disabled"
+              :aria-disabled="
+                checkbox.date ? Boolean(changingRepeatId) : undefined
+              "
+              :aria-label="`${task.title}的${checkbox.date ? '本轮' : '整体'}完成状态`"
+              :title="
+                checkbox.date
+                  ? `${checkbox.checked ? '撤销完成' : repeat?.overdue ? '补完成' : '完成'} · ${checkbox.date}`
+                  : undefined
+              "
+              @click="
+                checkbox.date
+                  ? setRepeatDone(task.id, checkbox.date, !checkbox.checked)
+                  : setTaskDone(task.id, !checkbox.checked, $event.detail === 0)
+              "
             >
               <SquareCheck
                 v-if="checkbox.checked"
@@ -1175,7 +1205,11 @@ async function energy(event: Event) {
                   "
                   :size="17"
                 />
-                <span v-else class="list-dot" aria-hidden="true"></span>
+                <span
+                  v-else-if="store.recurrences.has(task.id)"
+                  class="list-dot"
+                  aria-hidden="true"
+                ></span>
               </template>
               <span class="list-task-name">
                 <span class="task-title-line">

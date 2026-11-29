@@ -123,8 +123,19 @@ try {
   await expect(dialog.getByLabel("说明", { exact: true })).toHaveValue(
     "查看容量和香型",
   );
-  await dialog.getByLabel("任务状态").selectOption("done");
-  await dialog.getByRole("button", { name: "保存任务", exact: true }).click();
+  await page.keyboard.press("Escape");
+  const parentCheckbox = page.getByRole("checkbox", {
+    name: "买洗衣液的整体完成状态",
+  });
+  const childCheckbox = page.getByRole("checkbox", {
+    name: "选择规格的整体完成状态",
+  });
+  await expect(parentCheckbox).not.toBeChecked();
+  await expect(childCheckbox).not.toBeChecked();
+  await expect(page.locator(".list-dot")).toHaveCount(0);
+  await childCheckbox.click();
+  await expect(childCheckbox).toBeChecked();
+  await expect(parentCheckbox).not.toBeChecked();
   state = await page.evaluate(() => window.desktop.load());
   expect(state.tasks.find((task) => task.id === parent.id).status).toBe("todo");
   const completionFilter = page.getByLabel("按完成状态筛选");
@@ -171,7 +182,17 @@ try {
   await completionFilter.selectOption("all");
   await listSearch.clear();
 
-  await saveTaskStatus(listParent, "done");
+  await childCheckbox.click();
+  await expect(childCheckbox).not.toBeChecked();
+  await completionFilter.selectOption("incomplete");
+  await parentCheckbox.press("Space");
+  await expect(listRows).toHaveCount(0);
+  await expect(completionFilter).toBeFocused();
+  await completionFilter.selectOption("all");
+  await expect(parentCheckbox).toBeChecked();
+  await expect(childCheckbox).toBeChecked();
+  await expect(childCheckbox).toBeDisabled();
+  await expect(childCheckbox).toHaveCSS("opacity", "1");
   await listChild.click();
   await expect(dialog.getByLabel("任务状态")).toHaveValue("done");
   await expect(dialog.getByLabel("任务状态")).toBeDisabled();
@@ -182,6 +203,7 @@ try {
     "选择规格",
   );
   await page.getByRole("button", { name: "管理", exact: true }).click();
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
   await page.getByRole("button", { name: "全选", exact: true }).click();
   await expect(listParent).toHaveAttribute("aria-pressed", "true");
   await expect(listChild).toHaveAttribute("aria-pressed", "true");
@@ -191,7 +213,16 @@ try {
   await completionFilter.selectOption("all");
   await expect(listParent).toHaveAttribute("aria-pressed", "false");
   await page.getByRole("button", { name: "完成", exact: true }).click();
-  await saveTaskStatus(listParent, "todo");
+  await parentCheckbox.click();
+  await expect(parentCheckbox).not.toBeChecked();
+  await expect(childCheckbox).toBeEnabled();
+  await expect(childCheckbox).toBeChecked();
+  await childCheckbox.click();
+  await expect(childCheckbox).not.toBeChecked();
+  await saveTaskStatus(listChild, "abandoned");
+  await expect(childCheckbox).toBeDisabled();
+  await expect(childCheckbox).not.toBeChecked();
+  await expect(page.locator(".list-dot")).toHaveCount(0);
   await saveTaskStatus(listChild, "done");
 
   await page.getByRole("button", { name: "我的空间 本地保存" }).click();
@@ -240,6 +271,24 @@ try {
   ).toEqual([
     { date: today, done: false, scope: "吃牛奶", taskId: dueTask.id },
   ]);
+  await page.getByRole("button", { name: /所有任务/ }).click();
+  const milkCheckbox = page.getByRole("checkbox", {
+    name: "吃牛奶的整体完成状态",
+  });
+  await milkCheckbox.click();
+  await expect(milkCheckbox).toBeChecked();
+  await page.getByRole("button", { name: /今日安排/ }).click();
+  const completedToday = page.locator("details.today-completed");
+  await completedToday.locator("summary").click();
+  await expect(completedToday).toContainText("吃牛奶");
+  await page.getByRole("button", { name: /所有任务/ }).click();
+  await milkCheckbox.click();
+  await expect(milkCheckbox).not.toBeChecked();
+  await page.getByRole("button", { name: /今日安排/ }).click();
+  await expect(page.locator(".today-plan")).toContainText("吃牛奶");
+  expect(
+    (await page.evaluate(() => window.desktop.load())).arrangements,
+  ).toEqual(plan.arrangements);
 
   const tomorrow = await page.evaluate(() => {
     const date = new Date();

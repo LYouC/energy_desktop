@@ -76,20 +76,29 @@ export function completedUnscheduledTasksDue(state: State, date: string) {
   );
 }
 
+export function hasCompletedTaskAncestor(
+  tasks: ReadonlyMap<string, Task>,
+  taskId: string,
+) {
+  return taskAncestorIds(tasks, taskId).some(
+    (id) => tasks.get(id)?.status === "done",
+  );
+}
+
 export function hasCompletedAncestor(
   state: State,
   taskId: string,
   date?: string,
 ) {
   const tasks = new Map(state.tasks.map((task) => [task.id, task]));
-  return taskAncestorIds(tasks, taskId).some((id) =>
-    date
-      ? findOccurrence(state, id, date)?.done ||
-        (state.repeatSchedules.some((entry) => entry.taskId === id) &&
-          state.repeatCompletions.some(
-            (entry) => entry.taskId === id && entry.date === date,
-          ))
-      : tasks.get(id)?.status === "done",
+  if (!date) return hasCompletedTaskAncestor(tasks, taskId);
+  return taskAncestorIds(tasks, taskId).some(
+    (id) =>
+      findOccurrence(state, id, date)?.done ||
+      (state.repeatSchedules.some((entry) => entry.taskId === id) &&
+        state.repeatCompletions.some(
+          (entry) => entry.taskId === id && entry.date === date,
+        )),
   );
 }
 

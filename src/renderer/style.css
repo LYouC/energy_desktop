@@ -906,6 +906,10 @@ details.today-completed {
   flex: none;
   padding: 5px 4px;
 }
+.task-list-check:disabled {
+  opacity: 1;
+  color: var(--muted);
+}
 .schedule-today-action {
   flex: none;
   margin: 4px 0 4px auto;
