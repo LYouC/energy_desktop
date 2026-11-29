@@ -8,7 +8,12 @@ import {
 import { setTimeout as delay } from "node:timers/promises";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { z } from "zod";
-import { agentTurnSchema, applyAgentTurn, type AgentTurn } from "./turn";
+import {
+  agentActionSchema,
+  agentTurnSchema,
+  applyAgentTurn,
+  type AgentTurn,
+} from "./turn";
 import {
   arrangementForAgent,
   buildContext,
@@ -24,6 +29,32 @@ import { repeatTaskStatuses } from "../domain/recurrence";
 import { agentInstructions } from "./prompt";
 import { capacitySchema, calculateCapacity } from "./capacity";
 
+const actionDetails = agentActionSchema.options.map((action) => {
+  const { mode, reason, ...details } = action.shape as typeof action.shape & {
+    reason?: z.ZodType;
+  };
+  return action.def.catchall ? z.strictObject(details) : z.object(details);
+});
+const decisionAction = z.union([
+  z
+    .object({
+      type: z.literal("proposal"),
+      reason: z
+        .string()
+        .trim()
+        .min(1)
+        .describe("写一句具体理由，说明为什么建议这张卡里的调整。"),
+      actions: z
+        .array(z.union(actionDetails))
+        .min(1)
+        .max(20)
+        .describe("这张卡内同一任务的完整动作。"),
+    })
+    .strict(),
+  ...actionDetails.map((action) =>
+    action.extend({ mode: z.literal("direct") }),
+  ),
+]);
 const decisionSchema = z
   .object({
     intent: z
@@ -31,7 +62,8 @@ const decisionSchema = z
       .describe(
         "conversation为纯交流，changes包括已授权操作和待接受方案。changes不代表每项都获授权，每项mode单独判断。",
       ),
-    ...agentTurnSchema.omit({ text: true }).shape,
+    actions: z.array(decisionAction).max(20),
+    memory: agentTurnSchema.shape.memory,
   })
   .refine(
     (decision) =>
@@ -188,13 +220,28 @@ export async function generateAgentTurn(options: {
     messages.push({ role: "user", content: userText });
   const prepareTurn = tool({
     description:
-      "结合完整对话判断本轮意图并提交具体决定。纯交流选择conversation且actions为空，执行或提出正式方案时选择changes。每个任务的首个proposal动作必须填actions[].reason作为卡片理由。程序执行后根据回执自然回复。每轮都需要此决定。",
+      "纯交流用 conversation 和空 actions。执行或提出方案用 changes。直接执行的动作填 mode:direct。每张待接受卡使用一个 type:proposal 项，填写必填的 reason，并在它的 actions 放入该卡内的动作。程序预演后根据回执回复。",
     inputSchema: decisionSchema,
-    execute: async ({ intent, actions, memory: nextMemory }) => {
+    execute: async ({
+      intent,
+      actions: decisionActions,
+      memory: nextMemory,
+    }) => {
       if (prepared) throw new Error("本轮决定已准备完成，请根据回执回复。");
       // 同一SDK循环内预演并返回具体业务结果。最终回复必须基于这份结果。
       // 所有真实写入仍在最后一次事务中完成，取消不会留下半轮变更。
       try {
+        const actions = agentTurnSchema.shape.actions.parse(
+          decisionActions.flatMap((action) =>
+            action.type === "proposal"
+              ? action.actions.map((item, index) => ({
+                  ...item,
+                  mode: "proposal",
+                  ...(index === 0 ? { reason: action.reason } : {}),
+                }))
+              : [action],
+          ),
+        );
         if (
           options.suggestOnly &&
           actions.some((action) => action.mode === "direct")
@@ -245,7 +292,7 @@ export async function generateAgentTurn(options: {
         const missingReason = newProposal?.cards.find((card) => !card.reason);
         if (missingReason)
           throw new Error(
-            `请在「${missingReason.title}」的首个 proposal 动作的 reason 字段填写一条具体理由，并重新提交完整动作。`,
+            `「${missingReason.title}」需要单独的调整卡。请用一个 type:proposal 项提交该任务的调整，并在该项上填写 reason。`,
           );
         if (newProposal)
           for (const card of newProposal.cards)

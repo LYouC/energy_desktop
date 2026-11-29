@@ -134,18 +134,22 @@ test("SDK 强制一周上限和较短窗口，接受前只读候选及保存建�
     date: "2027-01-06",
     scope: "汇总全部远期记录",
   });
+  const advanceAction = {
+    type: "schedule",
+    taskId: near.id,
+    date,
+    scope: "核对所有表单",
+  };
+  const advanceReason = "今天还有足够时间。";
   const advance = {
     name: "prepareTurn",
     input: {
       intent: "changes",
       actions: [
         {
-          type: "schedule",
-          mode: "proposal",
-          taskId: near.id,
-          date,
-          scope: "核对所有表单",
-          reason: "今天还有足够时间。",
+          type: "proposal",
+          reason: advanceReason,
+          actions: [advanceAction],
         },
       ],
     },
@@ -238,7 +242,7 @@ test("SDK 强制一周上限和较短窗口，接受前只读候选及保存建�
           date,
           scope: "已确认的范围",
         },
-        ...advance.input.actions,
+        { ...advanceAction, mode: "proposal", reason: advanceReason },
       ],
     },
     undefined,
@@ -288,12 +292,16 @@ test("今日已有安排时，Agent 不能用共享建议绕过当天入队校�
               intent: "changes",
               actions: [
                 {
-                  type: "schedule",
-                  mode: "proposal",
-                  taskId: task.id,
-                  date,
-                  scope: "再次核对表单",
+                  type: "proposal",
                   reason: "今天还有时间。",
+                  actions: [
+                    {
+                      type: "schedule",
+                      taskId: task.id,
+                      date,
+                      scope: "再次核对表单",
+                    },
+                  ],
                 },
               ],
             },
@@ -342,11 +350,10 @@ test("读取任务详情后，今日安排建议仍须命中候选", async () =>
   const schedule = {
     type: "schedule",
     taskId: task.id,
-    mode: "proposal",
     date,
     scope: task.title,
-    reason: "今天有余量。",
   };
+  const reason = "今天有余量。";
   const model = new MockLanguageModelV4({
     doStream: [
       response([
@@ -356,7 +363,10 @@ test("读取任务详情后，今日安排建议仍须命中候选", async () =>
       response([
         {
           name: "prepareTurn",
-          input: { intent: "changes", actions: [schedule] },
+          input: {
+            intent: "changes",
+            actions: [{ type: "proposal", reason, actions: [schedule] }],
+          },
         },
       ]),
       response([
@@ -366,12 +376,19 @@ test("读取任务详情后，今日安排建议仍须命中候选", async () =>
             intent: "changes",
             actions: [
               {
-                type: "split",
-                taskId: task.id,
-                mode: "proposal",
-                reason: schedule.reason,
-                children: [
-                  { title: "核对一月份发票", todayScope: "核对全部一月发票" },
+                type: "proposal",
+                reason,
+                actions: [
+                  {
+                    type: "split",
+                    taskId: task.id,
+                    children: [
+                      {
+                        title: "核对一月份发票",
+                        todayScope: "核对全部一月发票",
+                      },
+                    ],
+                  },
                 ],
               },
             ],
@@ -383,7 +400,13 @@ test("读取任务详情后，今日安排建议仍须命中候选", async () =>
           name: "prepareTurn",
           input: {
             intent: "changes",
-            actions: [{ ...schedule, fromDate: date }],
+            actions: [
+              {
+                type: "proposal",
+                reason,
+                actions: [{ ...schedule, fromDate: date }],
+              },
+            ],
           },
         },
       ]),
@@ -883,6 +906,67 @@ test("准备失败在同一SDK循环修正，最终仅应用成功变更", async
   );
   assert.equal(next.tasks.length, 1);
   assert.equal(next.messages.length, 1);
+});
+
+test("调整卡缺少理由或只有空白时拒绝，同卡两项改动共用一句理由", async () => {
+  const date = "2026-11-29";
+  const tomorrow = "2026-11-30";
+  const task = { ...newTask(), title: "核对材料", expectedDate: date };
+  const state = emptyState();
+  state.tasks = [task];
+  state.arrangements = [
+    { taskId: task.id, date, scope: task.title, done: false },
+  ];
+  const proposal = {
+    type: "proposal",
+    actions: [
+      {
+        type: "schedule",
+        taskId: task.id,
+        date: tomorrow,
+        fromDate: date,
+        scope: task.title,
+      },
+      {
+        type: "updateTask",
+        taskId: task.id,
+        patch: { expectedDate: tomorrow },
+      },
+    ],
+  };
+  const submit = (action: object) =>
+    response([
+      { name: "prepareTurn", input: { intent: "changes", actions: [action] } },
+    ]);
+  const reason = "今天先完成有截止时间的报告。";
+  const model = new MockLanguageModelV4({
+    doStream: [
+      submit(proposal),
+      submit({ ...proposal, reason: "   " }),
+      submit({ ...proposal, reason }),
+      response([], "改期建议已生成。"),
+    ],
+  });
+  const userText = "建议把核对材料移到明天，等我接受。";
+  const { turn, trace } = await generateAgentTurn({
+    state,
+    sessionId: state.activeSessionId,
+    focusedId: null,
+    userText,
+    connection,
+    model,
+    date,
+    signal: AbortSignal.timeout(10000),
+    emit: () => {},
+  });
+  assert.equal(trace.steps, 4);
+  assert.equal(trace.validationErrors?.length, 2);
+  const next = applyAgentTurn(state, state.activeSessionId, userText, turn);
+  assert.deepEqual(next.arrangements, state.arrangements);
+  assert.deepEqual(next.tasks, state.tasks);
+  assert.equal(next.proposals[0].cards.length, 1);
+  assert.equal(next.proposals[0].cards[0].reason, reason);
+  assert.equal(next.proposals[0].cards[0].changes.length, 2);
 });
 
 test("模型决定纯交流后自然语言回复，保留真实对话角色", async () => {

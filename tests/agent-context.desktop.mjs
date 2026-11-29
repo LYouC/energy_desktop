@@ -34,23 +34,28 @@ try {
       );
       const optimizing =
         currentMessage.content.includes("预计今天完成但尚未安排");
+      const split = {
+        type: "split",
+        taskId: "report",
+        children: [
+          {
+            title: "写提纲",
+            description: "列出三个要点",
+            todayScope: "列出三个要点",
+          },
+        ],
+      };
       const decision = optimizing
         ? {
             intent: "changes",
             actions: [
-              {
-                type: "split",
-                mode: previousResult ? "proposal" : "direct",
-                taskId: "report",
-                children: [
-                  {
-                    title: "写提纲",
-                    description: "列出三个要点",
-                    todayScope: "列出三个要点",
-                  },
-                ],
-                reason: "先完成提纲，降低今天的工作量。",
-              },
+              previousResult
+                ? {
+                    type: "proposal",
+                    reason: "先完成提纲，降低今天的工作量。",
+                    actions: [split],
+                  }
+                : { ...split, mode: "direct" },
             ],
           }
         : { intent: "conversation", actions: [] };
