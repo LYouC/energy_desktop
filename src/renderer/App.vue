@@ -59,8 +59,8 @@ import {
   type Task,
 } from "../domain/model";
 const store = useWorkspace();
-const view = ref<"today" | "all" | "completed">("today");
-const labels = { today: "今日安排", all: "所有任务", completed: "已完成" };
+const view = ref<"today" | "all">("today");
+const labels = { today: "今日安排", all: "所有任务" };
 const editor = ref<Task | null>(null);
 const historyId = ref<string | null>(null);
 const historyOpen = computed({
@@ -194,22 +194,15 @@ function matchesCompletionFilter(task: Task) {
   return done === (completionFilter.value === "done");
 }
 const visibleTasks = computed(() =>
-  (view.value === "completed"
-    ? store.state.tasks.filter(
-        (task) => task.status === "done" && !store.recurrences.get(task.id),
-      )
-    : store.state.tasks
-  ).filter(
+  store.state.tasks.filter(
     (task) =>
       task.title.includes(search.value) &&
-      (view.value !== "all" ||
-        importanceFilter.value === "all" ||
+      (importanceFilter.value === "all" ||
         task.importance === importanceFilter.value) &&
-      (view.value !== "all" ||
-        typeFilter.value === "all" ||
+      (typeFilter.value === "all" ||
         (typeFilter.value === "repeated") ===
           Boolean(store.recurrences.get(task.id))) &&
-      (view.value !== "all" || matchesCompletionFilter(task)),
+      matchesCompletionFilter(task),
   ),
 );
 const taskRows = computed(() =>
@@ -317,8 +310,7 @@ async function setTaskDone(taskId: string, done: boolean, keyboard: boolean) {
 }
 async function scheduleToday(taskId: string, event: MouseEvent) {
   const source = view.value;
-  if (schedulingToday.value || selecting.value || source === "completed")
-    return;
+  if (schedulingToday.value || selecting.value) return;
   const trigger = event.currentTarget;
   const fromToday = source === "today";
   schedulingToday.value = true;
@@ -449,16 +441,13 @@ async function setRepeatDone(taskId: string, due: string, done: boolean) {
     changingRepeatId.value = null;
   }
 }
-const completedRepeats = computed(() =>
-  arrangements.value.filter((item) => item.done && item.recurrence),
-);
 const completedTodayIds = computed(
-  () => new Set(completedRepeats.value.map((item) => item.taskId)),
-);
-const visibleCompletedRepeats = computed(() =>
-  completedRepeats.value.filter((item) =>
-    item.task.title.includes(search.value),
-  ),
+  () =>
+    new Set(
+      arrangements.value
+        .filter((item) => item.done && item.recurrence)
+        .map((item) => item.taskId),
+    ),
 );
 const focused = computed(
   () =>
@@ -763,15 +752,7 @@ async function energy(event: Event) {
         >
           <ListTodo :size="18" /><span v-if="!sidebarCollapsed"
             >所有任务<span>{{ store.state.tasks.length }}</span></span
-          ></button
-        ><button
-          :class="{ active: view === 'completed' }"
-          :aria-current="view === 'completed' ? 'page' : undefined"
-          :aria-label="sidebarCollapsed ? '已完成' : undefined"
-          :title="sidebarCollapsed ? '已完成' : undefined"
-          @click="view = 'completed'"
-        >
-          <CircleCheck :size="18" /><span v-if="!sidebarCollapsed">已完成</span>
+          >
         </button>
       </nav>
       <div class="sidebar-bottom">
@@ -1062,19 +1043,10 @@ async function energy(event: Event) {
             <div class="page-heading-copy">
               <p class="date">我的任务总览</p>
               <h1>{{ labels[view] }}</h1>
-              <p class="subtitle">
-                {{
-                  view === "completed"
-                    ? "留下真实完成的记录。"
-                    : "想做的事先记下来，留给合适的时候。"
-                }}
-              </p>
+              <p class="subtitle">想做的事先记下来，留给合适的时候。</p>
             </div>
             <div class="page-actions">
-              <Button
-                v-if="view === 'all' && !selecting"
-                variant="outline"
-                @click="addTask"
+              <Button v-if="!selecting" variant="outline" @click="addTask"
                 ><Plus :size="15" />添加任务</Button
               >
               <ManageToggle
@@ -1086,7 +1058,6 @@ async function energy(event: Event) {
           </header>
           <div class="task-list-filters">
             <select
-              v-if="view === 'all'"
               v-model="typeFilter"
               class="task-list-filter"
               aria-label="按任务类型筛选"
@@ -1096,7 +1067,6 @@ async function energy(event: Event) {
               <option value="repeated">重复</option>
             </select>
             <select
-              v-if="view === 'all'"
               v-model="importanceFilter"
               class="importance-filter task-list-filter"
               aria-label="按重要性筛选"
@@ -1112,7 +1082,6 @@ async function energy(event: Event) {
               <option :value="null">未设置重要性</option>
             </select>
             <select
-              v-if="view === 'all'"
               v-model="completionFilter"
               class="task-list-filter"
               ref="completionFilterControl"
@@ -1137,13 +1106,8 @@ async function energy(event: Event) {
             @toggle-all="toggleAll"
             @remove="openDelete"
           />
-          <div
-            v-else-if="view === 'all' || visibleTasks.length"
-            class="list-heading"
-          >
-            <span>{{ view === "completed" ? "整体完成" : "任务" }}</span><span
-              >{{ visibleTasks.length }} 项</span
-            >
+          <div v-else class="list-heading">
+            <span>任务</span><span>{{ visibleTasks.length }} 项</span>
           </div>
           <div
             v-for="{
@@ -1161,7 +1125,7 @@ async function energy(event: Event) {
             :style="{ '--task-indent': `${Math.min(depth, 4) * 16}px` }"
           >
             <button
-              v-if="view === 'all' && !selecting && checkbox"
+              v-if="!selecting && checkbox"
               type="button"
               class="check task-list-check"
               role="checkbox"
@@ -1208,7 +1172,7 @@ async function energy(event: Event) {
                 :class="{ checked: isSelected(task.id) }"
                 ><Check v-if="isSelected(task.id)" :size="12"
               /></span>
-              <template v-else-if="view !== 'all' || !checkbox">
+              <template v-else-if="!checkbox">
                 <CirclePause
                   v-if="store.isRecurrenceStopped(task.id)"
                   class="recurrence-stopped-icon"
@@ -1254,7 +1218,7 @@ async function energy(event: Event) {
               </span>
               <span class="list-task-details">
                 <span
-                  v-if="view === 'all' && task.importance"
+                  v-if="task.importance"
                   class="task-importance"
                   :class="{
                     'task-importance-high': task.importance === 'high',
@@ -1268,9 +1232,7 @@ async function energy(event: Event) {
                   "
                   >{{ statusLabels.done }}</small
                 >
-                <template
-                  v-else-if="view === 'all' && store.recurrences.get(task.id)"
-                >
+                <template v-else-if="store.recurrences.get(task.id)">
                   <small v-if="doneToday">今日已完成</small>
                   <small v-else-if="doneThisRound">本轮已完成</small>
                   <small v-if="store.isRecurrenceStopped(task.id)"
@@ -1326,7 +1288,7 @@ async function energy(event: Event) {
               </span>
             </button>
             <Button
-              v-if="view === 'all' && !selecting && repeat"
+              v-if="!selecting && repeat"
               class="repeat-history-action"
               type="button"
               variant="ghost"
@@ -1335,9 +1297,7 @@ async function energy(event: Event) {
               >完成 {{ repeat.completionCount }} 次</Button
             >
             <Button
-              v-if="
-                view === 'all' && !selecting && schedulableTodayIds.has(task.id)
-              "
+              v-if="!selecting && schedulableTodayIds.has(task.id)"
               class="schedule-today-action"
               variant="outline"
               type="button"
@@ -1347,40 +1307,12 @@ async function energy(event: Event) {
               >安排到今天</Button
             >
           </div>
-          <section
-            v-if="
-              view === 'completed' &&
-              !selecting &&
-              visibleCompletedRepeats.length
-            "
-            class="today-completed"
-            aria-label="今日已完成的重复任务"
-          >
-            <div class="list-heading">
-              <span>今日已完成的重复任务</span
-              ><span>{{ visibleCompletedRepeats.length }} 项</span>
-            </div>
-            <TaskCard
-              v-for="item in visibleCompletedRepeats"
-              :key="item.taskId"
-              :task="item.task"
-              :arrangement="item"
-              @edit="edit"
-            />
-          </section>
-          <p
-            v-if="
-              !visibleTasks.length &&
-              (view === 'all' || !visibleCompletedRepeats.length)
-            "
-            class="empty-state"
-          >
+          <p v-if="!visibleTasks.length" class="empty-state">
             {{
               search ||
-              (view === "all" &&
-                (importanceFilter !== "all" ||
-                  typeFilter !== "all" ||
-                  completionFilter !== "all"))
+              importanceFilter !== "all" ||
+              typeFilter !== "all" ||
+              completionFilter !== "all"
                 ? "没有匹配的任务。"
                 : "这里还没有任务记录。"
             }}

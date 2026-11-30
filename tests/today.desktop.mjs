@@ -233,7 +233,8 @@ try {
   await laundry.getByRole("button", { name: "恢复任务" }).click();
   await expect(focus).toContainText("洗衣服");
   await expect(page.locator(".today-finished")).toHaveCount(0);
-  await page.getByRole("button", { name: "已完成", exact: true }).click();
+  await page.getByRole("button", { name: /所有任务/ }).click();
+  await page.getByLabel("按完成状态筛选").selectOption("done");
   await expect(
     page.locator(".task-list-row").filter({ hasText: "已完成的归档任务" }),
   ).toContainText("整体完成");

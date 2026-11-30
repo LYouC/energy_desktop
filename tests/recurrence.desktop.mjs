@@ -176,10 +176,9 @@ try {
   await expect(
     page.getByRole("checkbox", { name: "练英语的本轮完成状态" }),
   ).toHaveAttribute("aria-checked", "true");
-  await page.getByRole("button", { name: "已完成", exact: true }).click();
-  await expect(
-    page.getByRole("region", { name: "今日已完成的重复任务" }),
-  ).toContainText("练英语");
+  await page.getByLabel("按完成状态筛选").selectOption("done");
+  await expect(template).toContainText("今日已完成");
+  await page.getByLabel("按完成状态筛选").selectOption("all");
 
   await page.getByRole("button", { name: /今日安排/ }).click();
   const ordinary = page
@@ -425,8 +424,6 @@ try {
     .getByRole("button", { name: "保存任务", exact: true })
     .click();
   await expect(childRow).toContainText("今日已完成");
-  await page.getByRole("button", { name: "已完成", exact: true }).click();
-  await expect(completionFilter).toHaveCount(0);
   await page.getByRole("button", { name: /今日安排/ }).click();
   await page.locator(".today-completed > summary").click();
   await parentCard
@@ -438,8 +435,9 @@ try {
   await expect(childCheck).toBeVisible();
   await page.getByRole("button", { name: /所有任务/ }).click();
   await expect(listChildCheck).not.toBeChecked();
-  await page.getByRole("button", { name: "已完成", exact: true }).click();
+  await completionFilter.selectOption("done");
   await expect(childRow).toHaveCount(0);
+  await completionFilter.selectOption("all");
   await page.getByRole("button", { name: /今日安排/ }).click();
   await childList
     .getByRole("button", { name: "检查行动项的安排操作" })

@@ -20,6 +20,8 @@ async function launch() {
 }
 let { app, page } = await launch();
 try {
+  const navigation = page.getByRole("navigation", { name: "主导航" });
+  await expect(navigation.getByRole("button")).toHaveCount(2);
   const maximized = () =>
     app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0].isMaximized(),
@@ -108,8 +110,9 @@ try {
   await page.locator(".task-list-row").filter({ hasText: "英语练习" }).click();
   await page.getByLabel("任务状态").selectOption("done");
   await page.getByRole("button", { name: "保存任务", exact: true }).click();
-  await page.getByRole("button", { name: "已完成", exact: true }).click();
+  await page.getByLabel("按完成状态筛选").selectOption("done");
   await expect(page.locator(".task-list-row")).toHaveCount(1);
+  await expect(page.locator(".task-list-row")).toContainText("英语练习");
   await page.locator(".task-list-row").click();
   await page.getByRole("button", { name: "删除任务", exact: true }).click();
   await page.getByRole("button", { name: "确认删除", exact: true }).click();
