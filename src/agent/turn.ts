@@ -12,6 +12,7 @@ import {
   type Proposal,
   type Change,
   type Command,
+  type Task,
 } from "../domain/model";
 import {
   applyCommand,
@@ -30,6 +31,7 @@ const authorization = {
     .describe(
       "用户已授权这一项具体变更才用direct，待用户决定的建议用proposal。可用时间等背景条件不代表接受新日程。按用户反馈更新说明可用direct。",
     ),
+  proposalGroup: z.number().int().optional(),
 };
 const existingTask = {
   taskId: z
@@ -65,6 +67,60 @@ const agentTaskPatchSchema = taskPatchSchema
     "仅填写要修改的名称、状态、预计开始startDate、预计完成expectedDate、说明description、所属任务parentId。日期为YYYY-MM-DD或空字符串，未知可省略。说明为完整新文本，保留仍有效的目标、事实、硬截止和停点。系统维护id/version/updatedAt。",
   );
 
+const arrangementTargetSchema = z
+  .strictObject({
+    fromDate: z.iso
+      .date()
+      .optional()
+      .describe("仅修改或取消已有安排时填写原日期。"),
+    target: z
+      .strictObject({
+        date: z.iso.date().optional(),
+        scope: z.string().trim().min(1).optional(),
+      })
+      .nullable()
+      .describe(
+        "新增时必填日期，省略范围则使用任务名称。修改时省略的字段沿用原值，取消用 null。",
+      ),
+  })
+  .refine(
+    ({ fromDate, target }) =>
+      fromDate
+        ? target === null || Boolean(target.date || target.scope)
+        : Boolean(target?.date),
+    "取消或修改需要原日期及目标值，新增需要目标日期。",
+  );
+
+export const adjustTaskSchema = z
+  .strictObject({
+    type: z.literal("adjustTask"),
+    taskId: existingTask.taskId,
+    mode: authorization.mode,
+    patch: agentTaskPatchSchema.optional(),
+    arrangements: z.array(arrangementTargetSchema).min(1).max(20).optional(),
+    reason: z
+      .string()
+      .trim()
+      .min(1)
+      .optional()
+      .describe("仅待确认时必填，写一句简短理由。"),
+  })
+  .refine(
+    ({ mode, reason }) =>
+      mode === "proposal" ? Boolean(reason) : reason === undefined,
+    { path: ["reason"], message: "待确认时填写理由，已明确授权时省略理由。" },
+  )
+  .refine(
+    ({ patch, arrangements }) =>
+      Boolean((patch && Object.keys(patch).length) || arrangements),
+    "请至少填写一项要调整的任务字段或安排。",
+  )
+  .describe(
+    "普通任务的目标状态，同一任务和授权方式用一项提交字段与所有日程修改。",
+  );
+
+type TaskAdjustment = z.infer<typeof adjustTaskSchema>;
+
 // 有限动作协议取代任意 Command 注入。模型不能设置版本、执行状态、能量或主题。
 export const agentActionSchema = z.discriminatedUnion("type", [
   z.object({
@@ -79,12 +135,20 @@ export const agentActionSchema = z.discriminatedUnion("type", [
     ...authorization,
   }),
   z.object({
-    type: z.literal("updateTask"),
+    type: z
+      .literal("updateTask")
+      .describe(
+        "用于编辑重复任务内容，或作为拆分、改派和规则变更的配套动作。普通任务字段使用 adjustTask。",
+      ),
     ...existingTask,
     patch: agentTaskPatchSchema,
   }),
   z.object({
-    type: z.literal("schedule"),
+    type: z
+      .literal("schedule")
+      .describe(
+        "用于含拆分、改派等联动动作的方案。普通任务日程使用 adjustTask。",
+      ),
     ...existingTask,
     date: z.iso.date(),
     scope: z.string().min(1).describe("所安排任务或子任务的完整执行内容。"),
@@ -97,7 +161,11 @@ export const agentActionSchema = z.discriminatedUnion("type", [
   }),
 
   z.object({
-    type: z.literal("unschedule"),
+    type: z
+      .literal("unschedule")
+      .describe(
+        "用于含拆分、改派等联动动作的方案。普通任务日程使用 adjustTask。",
+      ),
     ...existingTask,
     date: z.iso.date(),
   }),
@@ -173,7 +241,7 @@ export const agentActionSchema = z.discriminatedUnion("type", [
 ]);
 export const agentTurnSchema = z.object({
   text: z.string().min(1),
-  actions: z.array(agentActionSchema).max(20),
+  actions: z.array(z.union([adjustTaskSchema, agentActionSchema])).max(20),
   memory: agentMemorySchema.optional(),
 });
 export type AgentTurn = z.infer<typeof agentTurnSchema>;
@@ -223,6 +291,104 @@ function consolidateCardChanges(changes: Change[]) {
   return result;
 }
 
+function buildAdjustmentCard(
+  state: State,
+  task: Task,
+  action: TaskAdjustment,
+  patch: NonNullable<TaskAdjustment["patch"]>,
+  today: string,
+): Proposal["cards"][number] | undefined {
+  if (effectiveRecurrences(state.tasks).get(task.id))
+    throw new Error("请通过重复任务的字段、规则或轮次操作修改该任务。");
+
+  const base = {
+    taskId: task.id,
+    taskVersion: task.version,
+    label: `调整「${task.title}」`,
+    children: [],
+  };
+  const changes: Change[] = [];
+  // 一次校验合并后的任务字段，安排使用更新后的任务状态和标题。
+  const changedPatch = Object.fromEntries(
+    Object.entries(patch).filter(
+      ([key, value]) => task[key as keyof typeof patch] !== value,
+    ),
+  );
+  if (Object.keys(changedPatch).length)
+    changes.push({
+      ...base,
+      id: crypto.randomUUID(),
+      type: "update",
+      date: "",
+      scope: "",
+      patch: changedPatch,
+    });
+
+  const arrangements = new Map(
+    state.arrangements
+      .filter(({ taskId }) => taskId === task.id)
+      .map((item) => [item.date, item]),
+  );
+  const sources = new Set<string>();
+  const destinations = new Set<string>();
+  for (const { fromDate, target } of action.arrangements ?? []) {
+    const original = fromDate ? arrangements.get(fromDate) : undefined;
+    if (fromDate) {
+      if (sources.has(fromDate))
+        throw new Error(`原安排 ${fromDate} 被重复调整。`);
+      if (!original)
+        throw new Error(`原安排 ${fromDate} 已不存在，请重新核对。`);
+      sources.add(fromDate);
+    }
+    if (target === null && original) {
+      changes.push({
+        ...base,
+        id: crypto.randomUUID(),
+        type: "unschedule",
+        date: original.date,
+        scope: "",
+        originalScope: original.scope,
+      });
+      continue;
+    }
+    const date = target?.date ?? fromDate;
+    if (!target || !date) throw new Error("请填写安排的目标日期。");
+    const scope = target.scope ?? original?.scope ?? patch.title ?? task.title;
+    if (destinations.has(date) || (date !== fromDate && arrangements.has(date)))
+      throw new Error(`目标日期 ${date} 已有安排或被重复指定，请重新核对。`);
+    destinations.add(date);
+    if (original?.date === date && original.scope === scope) continue;
+    changes.push({
+      ...base,
+      id: crypto.randomUUID(),
+      type: "schedule",
+      date,
+      scope,
+      ...(original
+        ? { fromDate: original.date, originalScope: original.scope }
+        : {}),
+      ...(!original && date === today
+        ? { newArrangementOnly: true as const }
+        : {}),
+    });
+  }
+  const [first, ...rest] = changes;
+  if (!first) return;
+  return {
+    id: crypto.randomUUID(),
+    taskId: task.id,
+    title: task.title,
+    reason: action.reason ?? "按用户要求",
+    status: "pending",
+    previousExpectedDate: task.expectedDate,
+    changes: [first, ...rest],
+  };
+}
+
+type PendingAdjustment =
+  | { kind: "target"; action: TaskAdjustment }
+  | { kind: "legacy"; card: Proposal["cards"][number]; group?: number };
+
 /** 整轮结果在内存中计算，任何一步失败都会丢弃整份新状态。 */
 export function applyAgentTurn(
   previous: State,
@@ -231,6 +397,7 @@ export function applyAgentTurn(
   input: unknown,
   replyId: string = crypto.randomUUID(),
   date = localDate(),
+  onUnchangedTask?: (title: string) => void,
 ): State {
   const turn = agentTurnSchema.parse(input);
   if (!previous.sessions.some((s) => s.id === sessionId))
@@ -254,7 +421,22 @@ export function applyAgentTurn(
     createdAt: new Date().toISOString(),
     cards: [],
   };
-  const cardsByTask = new Map<string, Proposal["cards"][number]>();
+  const pendingByTask = new Map<string, PendingAdjustment>();
+  const directAdjustments = new Set<string>();
+  const applyImmediately = (card: Proposal["cards"][number]) => {
+    const immediate: Proposal = {
+      ...proposal,
+      id: crypto.randomUUID(),
+      cards: [card],
+    };
+    apply({ type: "proposal", proposal: immediate });
+    apply({
+      type: "resolve",
+      proposalId: immediate.id,
+      cardIds: [card.id],
+      accept: true,
+    });
+  };
   const tasksWithProposals = new Set(
     turn.actions.flatMap((action) =>
       action.mode === "proposal" &&
@@ -334,6 +516,31 @@ export function applyAgentTurn(
       throw new Error(
         `操作${action.type}引用的任务${action.taskId}不存在。请使用已保存任务id或本批createTask.ref，本批已声明的ref为${JSON.stringify([...references.keys()])}。待接受拆分尚未建立真实子任务，用split.children中的todayScope为新子任务建议今天的范围。修正引用后保留完整操作重新提交。`,
       );
+    if (action.type === "adjustTask") {
+      if (action.mode === "proposal") {
+        if (pendingByTask.has(sourceId))
+          throw new Error(
+            `「${sourceTask.title}」已有待确认调整，请合成一份提案。`,
+          );
+        pendingByTask.set(sourceId, { kind: "target", action });
+      } else {
+        if (directAdjustments.has(sourceId))
+          throw new Error(
+            `「${sourceTask.title}」的直接修改须放在同一条 adjustTask 中。`,
+          );
+        directAdjustments.add(sourceId);
+        const card = buildAdjustmentCard(
+          state,
+          sourceTask,
+          action,
+          taskPatch(action.patch ?? {}),
+          date,
+        );
+        if (card) applyImmediately(card);
+        else onUnchangedTask?.(sourceTask.title);
+      }
+      continue;
+    }
     let task = sourceTask;
     if (action.type === "updateArrangement") {
       if (
@@ -498,39 +705,49 @@ export function applyAgentTurn(
       changes: [change],
     };
     if (action.mode === "proposal") {
-      const existing = cardsByTask.get(card.taskId);
+      const existing = pendingByTask.get(card.taskId);
       if (existing) {
-        existing.changes.push(change);
-        if (card.reason && card.reason !== existing.reason)
-          existing.reason = [existing.reason, card.reason]
+        if (
+          existing.kind === "target" ||
+          existing.group !== action.proposalGroup
+        )
+          throw new Error(`「${card.title}」已有待确认调整，请合成一份提案。`);
+        existing.card.changes.push(change);
+        if (card.reason && card.reason !== existing.card.reason)
+          existing.card.reason = [existing.card.reason, card.reason]
             .filter(Boolean)
             .join("\n");
       } else {
-        cardsByTask.set(card.taskId, card);
-        proposal.cards.push(card);
+        pendingByTask.set(card.taskId, {
+          kind: "legacy",
+          card,
+          group: action.proposalGroup,
+        });
       }
     } else {
       // 直接操作也复用方案应用器，确保日期、关系、版本与完成规则一致。
-      const immediate: Proposal = {
-        ...proposal,
-        id: crypto.randomUUID(),
-        cards: [card],
-      };
-      apply({ type: "proposal", proposal: immediate });
-      apply({
-        type: "resolve",
-        proposalId: immediate.id,
-        cardIds: [card.id],
-        accept: true,
-      });
+      applyImmediately(card);
     }
   }
   // 先完成本轮事实和已授权操作，再给尚未接受的建议绑定最新任务版本。
   const recurrences = effectiveRecurrences(state.tasks);
-  for (const card of proposal.cards) {
-    const cardTask = state.tasks.find((item) => item.id === card.taskId);
+  for (const [taskId, pending] of pendingByTask) {
+    const cardTask = state.tasks.find((item) => item.id === taskId);
     if (!cardTask)
       throw new Error("建议所引用的任务已在本轮删除，请重新核对。");
+    if (pending.kind === "target") {
+      const card = buildAdjustmentCard(
+        state,
+        cardTask,
+        pending.action,
+        taskPatch(pending.action.patch ?? {}),
+        date,
+      );
+      if (card) proposal.cards.push(card);
+      else onUnchangedTask?.(cardTask.title);
+      continue;
+    }
+    const { card } = pending;
     card.title = cardTask.title;
     card.previousExpectedDate = cardTask.expectedDate;
     for (const change of card.changes) {
@@ -563,6 +780,7 @@ export function applyAgentTurn(
       }
     }
     card.changes = consolidateCardChanges(card.changes);
+    proposal.cards.push(card);
   }
   const session = state.sessions.find((item) => item.id === sessionId)!;
   if (turn.memory) session.agentMemory = turn.memory;

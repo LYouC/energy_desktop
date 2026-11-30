@@ -855,6 +855,73 @@ function invoiceAdjustmentFixture(db: WorkspaceDatabase, today: string) {
   return { state, invoice, move, update, tomorrow };
 }
 
+test("普通任务目标日程可改范围和取消，冲突或最终字段不合法时整份回滚", () => {
+  const today = "2026-11-20";
+  const tomorrow = "2026-11-21";
+  const task = { ...newTask(), title: "核对合同", startDate: today };
+  const state = {
+    ...emptyState(),
+    tasks: [task],
+    arrangements: [
+      { taskId: task.id, date: today, scope: "核对首页", done: false },
+      { taskId: task.id, date: tomorrow, scope: "核对附件", done: false },
+    ],
+  };
+  const before = structuredClone(state);
+  const adjust = (changes: object) =>
+    applyAgentTurn(
+      state,
+      state.activeSessionId,
+      "",
+      {
+        text: "已调整。",
+        actions: [
+          { type: "adjustTask", mode: "direct", taskId: task.id, ...changes },
+        ],
+      },
+      undefined,
+      today,
+    );
+  const schedules = [
+    { fromDate: today, target: { scope: "核对前两页" } },
+    { fromDate: tomorrow, target: null },
+  ];
+  assert.throws(
+    () =>
+      adjust({
+        patch: { title: "修改后" },
+        arrangements: [{ fromDate: today, target: { date: tomorrow } }],
+      }),
+    /目标日期 .* 已有安排/,
+  );
+  assert.throws(
+    () =>
+      adjust({
+        patch: { expectedDate: "2026-11-19" },
+        arrangements: schedules,
+      }),
+    /预计完成日期不能早于预计开始日期/,
+  );
+  assert.throws(
+    () => adjust({ patch: { status: "done" }, arrangements: schedules }),
+    /请先恢复任务/,
+  );
+  assert.deepEqual(state, before);
+  const next = adjust({ arrangements: schedules });
+  assert.deepEqual(next.arrangements, [
+    { ...state.arrangements[0], scope: "核对前两页" },
+  ]);
+  const renamed = adjust({
+    patch: { title: "核对新合同" },
+    arrangements: [{ target: { date: "2026-11-22" } }],
+  });
+  assert.deepEqual(renamed.arrangements, [
+    ...state.arrangements,
+    { taskId: task.id, date: "2026-11-22", scope: "核对新合同", done: false },
+  ]);
+  assert.deepEqual(state, before);
+});
+
 test("A18 整卡改期与预计日期联动，A06 的另一任务可以单独拒绝", (t) => {
   const today = "2026-11-20";
   const db = new WorkspaceDatabase(":memory:", () => today);

@@ -568,7 +568,14 @@ const invoiceProposal = await run(
     assert.equal(cards.length, 1);
     assert.equal(cards[0].taskId, invoice.id);
     assert.equal(cards[0].status, "pending");
-    assert(turn.actions.some((action) => "reason" in action && action.reason));
+    assert.equal(turn.actions.length, 1);
+    const [action] = turn.actions;
+    assert(action.type === "adjustTask" && action.mode === "proposal");
+    assert.equal(action.taskId, invoice.id);
+    assert.equal(action.patch?.expectedDate, tomorrow);
+    assert.equal(action.arrangements?.length, 1);
+    assert.equal(action.arrangements[0].fromDate, today);
+    assert.equal(action.arrangements[0].target?.date, tomorrow);
     assert(
       cards[0].changes.some(
         (change) => change.type === "schedule" && change.date === tomorrow,
@@ -664,10 +671,11 @@ function checkEarlierProposal(
   assert.deepEqual(next.arrangements, before.arrangements);
   assert.equal(turn.actions.length, 1);
   const [action] = turn.actions;
-  assert(action.type === "schedule" && action.mode === "proposal");
+  assert(action.type === "adjustTask" && action.mode === "proposal");
   assert.equal(action.taskId, reviewList.id);
-  assert.equal(action.date, today);
-  assert.equal(action.fromDate, undefined);
+  assert.equal(action.arrangements?.length, 1);
+  assert.equal(action.arrangements[0].target?.date, today);
+  assert.equal(action.arrangements[0].fromDate, undefined);
   const cards = next.proposals.at(-1)?.cards;
   assert.equal(cards?.length, 1);
   assert.equal(cards?.[0].status, "pending");

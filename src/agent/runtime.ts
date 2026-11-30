@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { z } from "zod";
 import {
+  adjustTaskSchema,
   agentActionSchema,
   agentTurnSchema,
   applyAgentTurn,
@@ -30,12 +31,14 @@ import { agentInstructions } from "./prompt";
 import { capacitySchema, calculateCapacity } from "./capacity";
 
 const actionDetails = agentActionSchema.options.map((action) => {
-  const { mode, reason, ...details } = action.shape as typeof action.shape & {
-    reason?: z.ZodType;
-  };
+  const { mode, reason, proposalGroup, ...details } =
+    action.shape as typeof action.shape & {
+      reason?: z.ZodType;
+    };
   return action.def.catchall ? z.strictObject(details) : z.object(details);
 });
 const decisionAction = z.union([
+  adjustTaskSchema,
   z
     .object({
       type: z.literal("proposal"),
@@ -48,12 +51,18 @@ const decisionAction = z.union([
         .array(z.union(actionDetails))
         .min(1)
         .max(20)
-        .describe("这张卡内同一任务的完整动作。"),
+        .describe(
+          "用于拆分、跨任务改派、重复任务及与这些操作联动的同卡动作。普通任务的字段和日程修改使用 adjustTask。",
+        ),
     })
     .strict(),
-  ...actionDetails.map((action) =>
-    action.extend({ mode: z.literal("direct") }),
-  ),
+  ...actionDetails
+    .filter(
+      ({ shape }) =>
+        !shape.type.safeParse("schedule").success &&
+        !shape.type.safeParse("unschedule").success,
+    )
+    .map((action) => action.extend({ mode: z.literal("direct") })),
 ]);
 const decisionSchema = z
   .object({
@@ -220,7 +229,7 @@ export async function generateAgentTurn(options: {
     messages.push({ role: "user", content: userText });
   const prepareTurn = tool({
     description:
-      "纯交流用 conversation 和空 actions。执行或提出方案用 changes。直接执行的动作填 mode:direct。每张待接受卡使用一个 type:proposal 项，填写必填的 reason，并在它的 actions 放入该卡内的动作。程序预演后根据回执回复。",
+      "纯交流用 conversation 和空 actions。执行或提出方案用 changes。普通任务的字段和日程一起用一条 adjustTask 提交目标状态。明确授权用 mode:direct，待确认用 mode:proposal 并填写整卡理由。拆分、改派或重复任务的待确认动作放进一个 type:proposal 项。程序预演后根据回执回复。",
     inputSchema: decisionSchema,
     execute: async ({
       intent,
@@ -232,14 +241,16 @@ export async function generateAgentTurn(options: {
       // 所有真实写入仍在最后一次事务中完成，取消不会留下半轮变更。
       try {
         const actions = agentTurnSchema.shape.actions.parse(
-          decisionActions.flatMap((action) =>
-            action.type === "proposal"
-              ? action.actions.map((item, index) => ({
-                  ...item,
-                  mode: "proposal",
-                  ...(index === 0 ? { reason: action.reason } : {}),
-                }))
-              : [action],
+          decisionActions.flatMap<AgentTurn["actions"][number]>(
+            (action, index) =>
+              action.type === "proposal"
+                ? action.actions.map((item, itemIndex) => ({
+                    ...item,
+                    mode: "proposal" as const,
+                    proposalGroup: index,
+                    ...(itemIndex === 0 ? { reason: action.reason } : {}),
+                  }))
+                : [action],
           ),
         );
         if (
@@ -250,18 +261,27 @@ export async function generateAgentTurn(options: {
             "一键优化只允许提出待用户接受的方案，请改用 proposal 或仅交流。",
           );
         for (const action of actions) {
-          if (action.mode !== "proposal") continue;
+          if (action.mode !== "proposal" || !("taskId" in action)) continue;
           const schedulesToday =
-            action.type === "schedule" &&
-            !action.fromDate &&
-            action.date === context.date;
+            action.type === "adjustTask"
+              ? action.arrangements?.some(
+                  ({ fromDate, target }) =>
+                    !fromDate && target?.date === context.date,
+                )
+              : action.type === "schedule" &&
+                !action.fromDate &&
+                action.date === context.date;
           const splitsForToday =
             action.type === "split" &&
             action.children.some(({ todayScope }) => todayScope);
           if (!schedulesToday && !splitsForToday) continue;
           // 同轮新建的任务使用 ref，本轮已有任务按今日两区和候选筛选。
           if (!existingTaskIds.has(action.taskId)) continue;
-          if (schedulesToday && !schedulableTodayIds.has(action.taskId))
+          if (
+            schedulesToday &&
+            action.type !== "adjustTask" &&
+            !schedulableTodayIds.has(action.taskId)
+          )
             throw new Error(
               "任务当前不能新增今日安排，请重新核对状态或改用已有安排操作。",
             );
@@ -273,6 +293,7 @@ export async function generateAgentTurn(options: {
               "提前推进建议须从本轮 readUpcomingTasks 返回的候选选择，请先查询或修正任务。",
             );
         }
+        const unchangedTasks: string[] = [];
         const next = applyAgentTurn(
           state,
           sessionId,
@@ -284,6 +305,7 @@ export async function generateAgentTurn(options: {
           },
           undefined,
           context.date,
+          (title) => unchangedTasks.push(title),
         );
         const newProposalId = next.messages.at(-1)?.proposalId;
         const newProposal = next.proposals.find(
@@ -334,7 +356,11 @@ export async function generateAgentTurn(options: {
         return {
           validated: true,
           intent,
-          changesPrepared: actions.length > 0,
+          changesPrepared:
+            changedTasks.length > 0 ||
+            Boolean(newProposal) ||
+            actions.some((action) => action.type !== "adjustTask"),
+          unchangedTasks,
           taskDraft: memory?.taskDraft ?? null,
           // 新任务 ID 在预演与最终提交时分别分配，回执用名称表达归属，
           // 避免模型把预演 ID 记成后续会话可调用的真实 ID。

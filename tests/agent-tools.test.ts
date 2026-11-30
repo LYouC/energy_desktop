@@ -9,6 +9,7 @@ import {
   emptyState,
   newTask,
   type Arrangement,
+  type State,
   type Task,
 } from "../src/domain/model";
 import { applyAgentTurn } from "../src/agent/turn";
@@ -135,23 +136,17 @@ test("SDK 强制一周上限和较短窗口，接受前只读候选及保存建�
     scope: "汇总全部远期记录",
   });
   const advanceAction = {
-    type: "schedule",
+    type: "adjustTask",
+    mode: "proposal",
     taskId: near.id,
-    date,
-    scope: "核对所有表单",
+    arrangements: [{ target: { date, scope: "核对所有表单" } }],
   };
   const advanceReason = "今天还有足够时间。";
   const advance = {
     name: "prepareTurn",
     input: {
       intent: "changes",
-      actions: [
-        {
-          type: "proposal",
-          reason: advanceReason,
-          actions: [advanceAction],
-        },
-      ],
+      actions: [{ ...advanceAction, reason: advanceReason }],
     },
   };
   let step = 0;
@@ -228,41 +223,25 @@ test("SDK 强制一周上限和较短窗口，接受前只读候选及保存建�
   assert.equal(acrossDays.proposals[0].cards[0].status, "accepted");
   assert.equal(acrossDays.arrangements.at(-1)?.date, date);
   assert.equal(proposed.proposals[0].cards[0].status, "pending");
-  const conflicting = applyAgentTurn(
-    before,
-    before.activeSessionId,
-    "测试同轮变更",
-    {
-      text: "有一条已确认的今日安排。",
-      actions: [
-        {
-          type: "schedule",
-          mode: "direct",
-          taskId: near.id,
-          date,
-          scope: "已确认的范围",
-        },
-        { ...advanceAction, mode: "proposal", reason: advanceReason },
-      ],
-    },
-    undefined,
-    date,
-  );
-  const conflictProposal = conflicting.proposals.at(-1)!;
   assert.throws(
     () =>
-      applyCommand(
-        conflicting,
+      applyAgentTurn(
+        before,
+        before.activeSessionId,
+        "测试同轮变更",
         {
-          ...resolve,
-          proposalId: conflictProposal.id,
-          cardIds: [conflictProposal.cards[0].id],
+          text: "提出与已授权修改冲突的建议。",
+          actions: [
+            { ...advanceAction, mode: "direct" },
+            { ...advanceAction, reason: advanceReason },
+          ],
         },
+        undefined,
         date,
       ),
-    /目标日期已有安排/,
+    /目标日期 .* 已有安排/,
   );
-  assert.equal(conflicting.arrangements.at(-1)?.scope, "已确认的范围");
+  assert.deepEqual(db.load(), proposed);
   const accepted = db.execute(proposed.revision, resolve);
   assert.deepEqual(accepted.arrangements, [
     ...before.arrangements,
@@ -292,16 +271,11 @@ test("今日已有安排时，Agent 不能用共享建议绕过当天入队校�
               intent: "changes",
               actions: [
                 {
-                  type: "proposal",
+                  type: "adjustTask",
+                  mode: "proposal",
+                  taskId: task.id,
                   reason: "今天还有时间。",
-                  actions: [
-                    {
-                      type: "schedule",
-                      taskId: task.id,
-                      date,
-                      scope: "再次核对表单",
-                    },
-                  ],
+                  arrangements: [{ target: { date, scope: "再次核对表单" } }],
                 },
               ],
             },
@@ -311,7 +285,7 @@ test("今日已有安排时，Agent 不能用共享建议绕过当天入队校�
         const receipts = JSON.stringify(
           options.prompt.filter(({ role }) => role === "tool"),
         );
-        assert.match(receipts, /任务当前不能新增今日安排/);
+        assert.match(receipts, /目标日期 .* 已有安排/);
         return response([
           {
             name: "prepareTurn",
@@ -335,7 +309,7 @@ test("今日已有安排时，Agent 不能用共享建议绕过当天入队校�
   });
   assert.match(
     result.trace.validationErrors?.join(" ") ?? "",
-    /任务当前不能新增今日安排/,
+    /目标日期 .* 已有安排/,
   );
   assert.deepEqual(result.turn.actions, []);
   assert.deepEqual(state.arrangements, [
@@ -348,10 +322,11 @@ test("读取任务详情后，今日安排建议仍须命中候选", async () =>
   const task = { ...newTask(), title: "整理发票" };
   const state = applyCommand(emptyState(), { type: "saveTask", task }, date);
   const schedule = {
-    type: "schedule",
+    type: "adjustTask",
+    mode: "proposal",
     taskId: task.id,
-    date,
-    scope: task.title,
+    reason: "今天有余量。",
+    arrangements: [{ target: { date } }],
   };
   const reason = "今天有余量。";
   const model = new MockLanguageModelV4({
@@ -365,7 +340,7 @@ test("读取任务详情后，今日安排建议仍须命中候选", async () =>
           name: "prepareTurn",
           input: {
             intent: "changes",
-            actions: [{ type: "proposal", reason, actions: [schedule] }],
+            actions: [schedule],
           },
         },
       ]),
@@ -402,9 +377,10 @@ test("读取任务详情后，今日安排建议仍须命中候选", async () =>
             intent: "changes",
             actions: [
               {
-                type: "proposal",
-                reason,
-                actions: [{ ...schedule, fromDate: date }],
+                ...schedule,
+                arrangements: [
+                  { fromDate: date, target: { date: "2026-12-30" } },
+                ],
               },
             ],
           },
@@ -436,7 +412,7 @@ test("读取任务详情后，今日安排建议仍须命中候选", async () =>
   assert.deepEqual(validationErrors, [
     "提前推进建议须从本轮 readUpcomingTasks 返回的候选选择，请先查询或修正任务。",
     "提前推进建议须从本轮 readUpcomingTasks 返回的候选选择，请先查询或修正任务。",
-    "移期的原日期和目标日期必须不同。",
+    "原安排 2026-12-29 已不存在，请重新核对。",
   ]);
   assert.deepEqual(turn.actions, []);
 });
@@ -868,10 +844,11 @@ test("准备失败在同一SDK循环修正，最终仅应用成功变更", async
               intent: "changes",
               actions: [
                 {
-                  type: "schedule",
+                  type: "adjustTask",
                   taskId: "missing",
-                  date: "2026-11-17",
-                  scope: "推进",
+                  arrangements: [
+                    { target: { date: "2026-11-17", scope: "推进" } },
+                  ],
                   mode: "direct",
                 },
               ],
@@ -917,23 +894,13 @@ test("调整卡缺少理由或只有空白时拒绝，同卡两项改动共用�
   state.arrangements = [
     { taskId: task.id, date, scope: task.title, done: false },
   ];
-  const proposal = {
-    type: "proposal",
-    actions: [
-      {
-        type: "schedule",
-        taskId: task.id,
-        date: tomorrow,
-        fromDate: date,
-        scope: task.title,
-      },
-      {
-        type: "updateTask",
-        taskId: task.id,
-        patch: { expectedDate: tomorrow },
-      },
-    ],
+  const adjustment = {
+    type: "adjustTask",
+    taskId: task.id,
+    patch: { expectedDate: tomorrow },
+    arrangements: [{ fromDate: date, target: { date: tomorrow } }],
   };
+  const proposal = { ...adjustment, mode: "proposal" };
   const submit = (action: object) =>
     response([
       { name: "prepareTurn", input: { intent: "changes", actions: [action] } },
@@ -961,12 +928,175 @@ test("调整卡缺少理由或只有空白时拒绝，同卡两项改动共用�
   });
   assert.equal(trace.steps, 4);
   assert.equal(trace.validationErrors?.length, 2);
-  const next = applyAgentTurn(state, state.activeSessionId, userText, turn);
+  const next = applyAgentTurn(
+    state,
+    state.activeSessionId,
+    userText,
+    turn,
+    undefined,
+    date,
+  );
   assert.deepEqual(next.arrangements, state.arrangements);
   assert.deepEqual(next.tasks, state.tasks);
   assert.equal(next.proposals[0].cards.length, 1);
   assert.equal(next.proposals[0].cards[0].reason, reason);
   assert.equal(next.proposals[0].cards[0].changes.length, 2);
+  const [saved] = next.proposals;
+  const [card] = saved.cards;
+  const command = {
+    type: "respondToCard" as const,
+    proposalId: saved.id,
+    cardId: card.id,
+    accept: true,
+  };
+  const accepted = applyCommand(next, command, date);
+  assert.equal(accepted.tasks[0].expectedDate, tomorrow);
+  assert.equal(accepted.arrangements[0].date, tomorrow);
+  assert.equal(accepted.arrangements[0].scope, task.title);
+  const stale = applyCommand(
+    next,
+    { type: "unschedule", taskId: task.id, date },
+    date,
+  );
+  const failed = applyCommand(stale, command, date);
+  assert.equal(failed.proposals[0].cards[0].status, "failed");
+  assert.match(
+    failed.proposals[0].cards[0].failureReason ?? "",
+    /原安排已不存在/,
+  );
+  assert.deepEqual(failed.tasks, stale.tasks);
+  assert.deepEqual(failed.arrangements, stale.arrangements);
+
+  const direct = await generateAgentTurn({
+    state,
+    sessionId: state.activeSessionId,
+    focusedId: null,
+    userText: "直接改到明天。",
+    connection,
+    model: new MockLanguageModelV4({
+      doStream: [
+        submit({ ...adjustment, mode: "direct" }),
+        response([], "已改到明天。"),
+      ],
+    }),
+    date,
+    signal: AbortSignal.timeout(10000),
+    emit: () => {},
+  });
+  assert.equal(direct.trace.steps, 2);
+  const updated = applyAgentTurn(
+    state,
+    state.activeSessionId,
+    "直接改到明天。",
+    direct.turn,
+    undefined,
+    date,
+  );
+  assert.equal(updated.tasks[0].expectedDate, tomorrow);
+  assert.deepEqual(updated.arrangements, accepted.arrangements);
+  assert.ok(
+    updated.proposals.every((item) =>
+      item.cards.every(({ status }) => status === "accepted"),
+    ),
+  );
+});
+
+test("同任务的直接修改与建议分别提交，工具退回重复建议并报告无实际变化", async () => {
+  const date = "2026-11-29";
+  const task = {
+    ...newTask(),
+    title: "核对供应商",
+    description: "保留现有资料",
+    expectedDate: date,
+  };
+  const state = { ...emptyState(), tasks: [task] };
+  const direct = {
+    type: "adjustTask",
+    taskId: task.id,
+    mode: "direct",
+    patch: { expectedDate: "" },
+  };
+  const proposal = {
+    type: "adjustTask",
+    taskId: task.id,
+    mode: "proposal",
+    reason: "确认回访时间后完成。",
+    patch: { expectedDate: date },
+  };
+  const splitProposal = {
+    type: "proposal",
+    reason: "先把核对和回访分开。",
+    actions: [
+      { type: "split", taskId: task.id, children: [{ title: "核对报价" }] },
+    ],
+  };
+  const submit = (...actions: object[]) =>
+    response([{ name: "prepareTurn", input: { intent: "changes", actions } }]);
+  const run = (state: State, model: MockLanguageModelV4) =>
+    generateAgentTurn({
+      state,
+      sessionId: state.activeSessionId,
+      focusedId: null,
+      userText: "调整预计完成日。",
+      connection,
+      model,
+      date,
+      signal: AbortSignal.timeout(10000),
+      emit: () => {},
+    });
+  const { turn, trace } = await run(
+    state,
+    new MockLanguageModelV4({
+      doStream: [
+        submit(proposal, proposal),
+        submit(splitProposal, proposal),
+        submit(proposal, direct),
+        response([], "已清空日期，请查看新的建议。"),
+      ],
+    }),
+  );
+  assert.match(trace.validationErrors?.join(" ") ?? "", /已有待确认调整/);
+  assert.equal(trace.steps, 4);
+  const after = applyAgentTurn(
+    state,
+    state.activeSessionId,
+    "",
+    turn,
+    undefined,
+    date,
+  );
+  assert.equal(after.tasks[0].expectedDate, "");
+  assert.equal(after.tasks[0].description, task.description);
+  const card = after.proposals.at(-1)?.cards[0];
+  assert.equal(card?.status, "pending");
+  assert.equal(card.previousExpectedDate, "");
+  assert.equal(card.changes[0].patch?.expectedDate, date);
+
+  let calls = 0;
+  const unchanged = await run(
+    after,
+    new MockLanguageModelV4({
+      doStream: async (options) => {
+        if (++calls === 1) return submit(direct);
+        const receipts = JSON.stringify(
+          options.prompt.filter(({ role }) => role === "tool"),
+        );
+        assert.match(receipts, /"changesPrepared":false/);
+        assert.match(receipts, /"unchangedTasks":\["核对供应商"\]/);
+        return response([], "日期已经是空的。");
+      },
+    }),
+  );
+  const unchangedState = applyAgentTurn(
+    after,
+    after.activeSessionId,
+    "",
+    unchanged.turn,
+    undefined,
+    date,
+  );
+  assert.deepEqual(unchangedState.tasks, after.tasks);
+  assert.deepEqual(unchangedState.proposals, after.proposals);
 });
 
 test("模型决定纯交流后自然语言回复，保留真实对话角色", async () => {

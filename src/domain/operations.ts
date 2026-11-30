@@ -893,8 +893,13 @@ export function applyCommand(
       if (!command.accept) break;
 
       const changes = cards.flatMap((card) => card.changes);
+      // 先核对原安排，避免同卡字段变更泛化了安排已删除的错误。
+      for (const change of changes)
+        if (change.fromDate || change.type === "unschedule")
+          checkChangeVersion(state, change);
       for (const change of changes) {
-        checkChangeVersion(state, change);
+        if (!change.fromDate && change.type !== "unschedule")
+          checkChangeVersion(state, change);
         checkCompletionScope(state, change, date);
         if (isRecurringChange(change))
           checkRecurringTarget(state, change, date);
