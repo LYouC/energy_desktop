@@ -20,6 +20,15 @@ async function launch() {
 }
 let { app, page } = await launch();
 try {
+  await page.emulateMedia({ colorScheme: "light" });
+  const [invalidEnd, parentStart, childStart, childEnd, parentEnd] =
+    await page.evaluate(() =>
+      [-5, -4, -3, -2, -1].map((offset) => {
+        const date = new Date();
+        date.setDate(date.getDate() + offset);
+        return date.toLocaleDateString("sv-SE");
+      }),
+    );
   await page
     .getByRole("button", { name: "记下一件事", exact: true })
     .first()
@@ -37,11 +46,11 @@ try {
   await dialog.getByRole("button", { name: "保存任务", exact: true }).click();
   await page.getByRole("button", { name: /所有任务/ }).click();
   await page.locator(".task-list-row").filter({ hasText: "买洗衣液" }).click();
-  await dialog.getByLabel("预计开始日期").fill("2026-11-17");
-  await dialog.getByLabel("预计完成日期").fill("2026-11-16");
+  await dialog.getByLabel("预计开始日期").fill(parentStart);
+  await dialog.getByLabel("预计完成日期").fill(invalidEnd);
   await dialog.getByRole("button", { name: "保存任务", exact: true }).click();
   await expect(dialog.getByRole("alert")).toContainText("不能早于");
-  await dialog.getByLabel("预计完成日期").fill("2026-11-20");
+  await dialog.getByLabel("预计完成日期").fill(parentEnd);
   await dialog
     .getByRole("combobox", { name: "重要性", exact: true })
     .selectOption("high");
@@ -51,8 +60,8 @@ try {
   await dialog.getByRole("button", { name: "添加子任务", exact: true }).click();
   await expect(dialog.getByLabel("所属任务")).not.toHaveValue("");
   await dialog.getByLabel("任务名称").fill("选择规格");
-  await dialog.getByLabel("预计开始日期").fill("2026-11-18");
-  await dialog.getByLabel("预计完成日期").fill("2026-11-19");
+  await dialog.getByLabel("预计开始日期").fill(childStart);
+  await dialog.getByLabel("预计完成日期").fill(childEnd);
   await dialog.getByLabel("说明", { exact: true }).fill("查看容量和香型");
   await page.screenshot({ path: "test-results/task-fields-light.png" });
   await dialog.getByRole("button", { name: "保存任务", exact: true }).click();
@@ -66,6 +75,9 @@ try {
   expect(Object.keys(parent).sort()).toEqual(Object.keys(child).sort());
   const rows = page.locator(".task-list-row");
   const parentRow = rows.filter({ hasText: "买洗衣液" });
+  const overdueDate = parentRow.getByTitle("逾期");
+  await expect(overdueDate).toContainText(`${parentStart} → ${parentEnd}`);
+  await expect(overdueDate).toHaveCSS("color", "rgb(144, 75, 63)");
   await expect(
     page.getByRole("button", { name: "安排到今天：买洗衣液" }),
   ).toBeVisible();
@@ -107,7 +119,7 @@ try {
   await dialog.getByRole("button", { name: "保存任务", exact: true }).click();
   state = await page.evaluate(() => window.desktop.load());
   expect(state.tasks.find((task) => task.id === parent.id).startDate).toBe(
-    "2026-11-17",
+    parentStart,
   );
   expect(state.arrangements).toHaveLength(0);
   expect(state.messages).toHaveLength(0);
@@ -119,7 +131,7 @@ try {
   ).toContainText("重要性 · 高");
   await page.locator(".task-list-row").filter({ hasText: "选择规格" }).click();
   dialog = page.getByRole("dialog");
-  await expect(dialog.getByLabel("预计开始日期")).toHaveValue("2026-11-18");
+  await expect(dialog.getByLabel("预计开始日期")).toHaveValue(childStart);
   await expect(dialog.getByLabel("说明", { exact: true })).toHaveValue(
     "查看容量和香型",
   );
@@ -193,6 +205,7 @@ try {
   await expect(childCheckbox).toBeChecked();
   await expect(childCheckbox).toBeDisabled();
   await expect(childCheckbox).toHaveCSS("opacity", "1");
+  await expect(listRows.getByTitle("逾期")).toHaveCount(0);
   await listChild.click();
   await expect(dialog.getByLabel("任务状态")).toHaveValue("done");
   await expect(dialog.getByLabel("任务状态")).toBeDisabled();
@@ -222,6 +235,7 @@ try {
   await saveTaskStatus(listChild, "abandoned");
   await expect(childCheckbox).toBeDisabled();
   await expect(childCheckbox).not.toBeChecked();
+  await expect(listChild.getByTitle("逾期")).toHaveCount(0);
   await expect(page.locator(".list-dot")).toHaveCount(0);
   await saveTaskStatus(listChild, "done");
 
@@ -231,6 +245,10 @@ try {
   await expect(page.getByLabel("按重要性筛选")).toBeVisible();
   await expect(completionFilter).toBeVisible();
   await expect(page.locator(".task-importance")).toBeVisible();
+  await expect(listParent.getByTitle("逾期")).toHaveCSS(
+    "color",
+    "rgb(227, 161, 147)",
+  );
   await page.locator(".task-list-row").filter({ hasText: "买洗衣液" }).click();
   await page.screenshot({ path: "test-results/task-fields-dark.png" });
   await page.setViewportSize({ width: 800, height: 900 });
@@ -252,6 +270,9 @@ try {
   expect(
     beforePlan.arrangements.some((item) => item.taskId === dueTask.id),
   ).toBe(false);
+  const milkRow = listRows.filter({ hasText: "吃牛奶" });
+  await expect(milkRow).toContainText(`预计完成 ${today}`);
+  await expect(milkRow.getByTitle("逾期")).toHaveCount(0);
   await page.getByRole("button", { name: /今日安排/ }).click();
   const dueSection = page.getByRole("region", { name: "预计今天完成" });
   await expect(dueSection).toContainText("吃牛奶");
@@ -330,6 +351,7 @@ try {
     page.locator(".task-list-item.is-nested").filter({ has: futureRow }),
   ).toBeVisible();
   await expect(futureRow).toContainText(`${tomorrow} → ${tomorrow}`);
+  await expect(futureRow.getByTitle("逾期")).toHaveCount(0);
   await expect(action).toBeVisible();
   await expect(
     page.getByRole("button", { name: "安排到今天：选择规格" }),

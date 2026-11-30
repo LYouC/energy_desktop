@@ -926,7 +926,8 @@ details.today-completed {
   overflow-y: auto;
   padding-inline-start: 1.25rem;
 }
-.list-task-details .repeat-overdue time {
+.list-task-details .repeat-overdue time,
+.list-task-details .overdue-date {
   color: var(--danger);
 }
 .list-task-name {

@@ -321,18 +321,40 @@ try {
   const childRow = page
     .locator(".task-list-row")
     .filter({ hasText: "检查行动项" });
+  const listChildCheck = page.getByRole("checkbox", {
+    name: "检查行动项的本轮完成状态",
+  });
   await expectInlineTag(childRow);
   await expect(
     page.locator(".task-list-item.is-nested").filter({ has: childRow }),
   ).toBeVisible();
   await page.getByLabel("搜索任务").fill("检查行动项");
   await expect(childRow).toContainText("所属任务 · 整理纪要");
+  await expect(listChildCheck).not.toBeChecked({ timeout: 2000 });
+  await listChildCheck.press("Space");
+  await expect(listChildCheck).toBeChecked();
+  await expect(childRow).toContainText("今日已完成");
   await page.getByLabel("搜索任务").clear();
+  await expect(
+    page.getByRole("checkbox", { name: "整理纪要的本轮完成状态" }),
+  ).not.toBeChecked();
+  await expect(
+    page.getByRole("button", { name: "查看整理纪要的完成记录" }),
+  ).toHaveText("完成 0 次");
   await page.getByRole("button", { name: /今日安排/ }).click();
   const childList = page.getByRole("list", { name: "整理纪要的子任务" });
   const childCheck = childList.getByRole("button", {
     name: "完成子任务本次安排：检查行动项",
   });
+  const restoreChild = childList.getByRole("button", {
+    name: "恢复子任务本次安排：检查行动项",
+  });
+  await expect(restoreChild).toBeVisible();
+  await page.getByRole("button", { name: /所有任务/ }).click();
+  await listChildCheck.click();
+  await expect(listChildCheck).not.toBeChecked();
+  await page.getByRole("button", { name: /今日安排/ }).click();
+  await expect(childCheck).toBeVisible();
   await expect(
     page.getByRole("button", { name: "检查行动项", exact: true }),
   ).toHaveCount(1);
@@ -346,13 +368,12 @@ try {
   await expect(page.getByRole("dialog", { name: "任务详情" })).toBeVisible();
   await page.keyboard.press("Escape");
   await childCheck.press("Space");
-  await expect(
-    childList.getByRole("button", { name: "恢复子任务本次安排：检查行动项" }),
-  ).toBeVisible();
+  await expect(restoreChild).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await childList
-    .getByRole("button", { name: "恢复子任务本次安排：检查行动项" })
-    .click();
+  await page.getByRole("button", { name: /所有任务/ }).click();
+  await expect(listChildCheck).toBeChecked();
+  await page.getByRole("button", { name: /今日安排/ }).click();
+  await restoreChild.click();
   await expect(childCheck).toBeVisible();
   const parentCard = ordinary;
   await parentCard
@@ -370,6 +391,7 @@ try {
   ).toBeVisible();
   await page.getByRole("button", { name: /所有任务/ }).click();
   await expect(childRow).toContainText("今日已完成");
+  await expect(listChildCheck).toHaveCount(0);
   const completionFilter = page.getByLabel("按完成状态筛选");
   await completionFilter.selectOption("done");
   await expect(childRow).toBeVisible();
@@ -415,7 +437,7 @@ try {
     .click();
   await expect(childCheck).toBeVisible();
   await page.getByRole("button", { name: /所有任务/ }).click();
-  await expect(childRow.locator(".list-dot")).toBeVisible();
+  await expect(listChildCheck).not.toBeChecked();
   await page.getByRole("button", { name: "已完成", exact: true }).click();
   await expect(childRow).toHaveCount(0);
   await page.getByRole("button", { name: /今日安排/ }).click();
@@ -439,6 +461,11 @@ try {
   ).toBe(true);
 
   await page.getByRole("button", { name: /所有任务/ }).click();
+  const skippedActionRow = page
+    .locator(".task-list-item")
+    .filter({ hasText: "检查行动项" });
+  await expect(skippedActionRow.getByRole("checkbox")).toHaveCount(0);
+  await expect(skippedActionRow.locator(".list-dot")).toBeVisible();
   await page.getByRole("button", { name: "添加任务", exact: true }).click();
   const newDialog = page.getByRole("dialog");
   await newDialog.getByLabel("任务名称").fill("短暂移除测试");

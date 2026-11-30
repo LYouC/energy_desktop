@@ -216,39 +216,48 @@ const taskRows = computed(() =>
   taskGroupRows(
     taskGroups(visibleTasks.value, (task) => task.id, tasksById.value),
   ).map((row) => {
-    const repeat = repeatStatuses.value.get(row.item.id);
+    const { id, status, expectedDate } = row.item;
+    const repeat = repeatStatuses.value.get(id);
     const undo = repeat?.undo;
-    const due = undo ?? (repeat?.canComplete ? repeat.target : null);
-    const sourceId = store.recurrences.get(row.item.id)?.sourceId;
-    const checked = row.item.status === "done";
+    const sourceId = store.recurrences.get(id)?.sourceId;
+    const sourceRepeat =
+      sourceId && sourceId !== id
+        ? repeatStatuses.value.get(sourceId)
+        : undefined;
+    const ancestorDoneToday =
+      Boolean(sourceId) &&
+      taskAncestorIds(tasksById.value, id).some((ancestorId) =>
+        completedTodayIds.value.has(ancestorId),
+      );
+    const childOccurrence =
+      sourceRepeat && !sourceRepeat.stopped && !ancestorDoneToday
+        ? todayRepeatArrangements.value.get(id)
+        : undefined;
+    const due =
+      undo ?? (repeat?.canComplete ? repeat.target : childOccurrence?.date);
+    const checked = status === "done";
     const checkbox = due
-      ? { date: due, checked: Boolean(undo), disabled: false }
+      ? {
+          date: due,
+          checked: Boolean(undo || childOccurrence?.done),
+          disabled: false,
+        }
       : sourceId
         ? null
         : {
             date: null,
             checked,
             disabled:
-              row.item.status === "abandoned" ||
-              (checked &&
-                hasCompletedTaskAncestor(tasksById.value, row.item.id)),
+              status === "abandoned" ||
+              (checked && hasCompletedTaskAncestor(tasksById.value, id)),
           };
-    const inheritedCompletion =
-      sourceId && sourceId !== row.item.id
-        ? repeatStatuses.value.get(sourceId)?.undo
-        : undefined;
-    const doneToday =
-      completedTodayIds.value.has(row.item.id) ||
-      (Boolean(sourceId) &&
-        taskAncestorIds(tasksById.value, row.item.id).some((id) =>
-          completedTodayIds.value.has(id),
-        ));
     return {
       ...row,
       repeat,
-      doneToday,
-      doneThisRound: Boolean(undo || inheritedCompletion),
+      doneToday: completedTodayIds.value.has(id) || ancestorDoneToday,
+      doneThisRound: Boolean(undo || sourceRepeat?.undo),
       checkbox,
+      overdue: Boolean(expectedDate && expectedDate < date.value),
     };
   }),
 );
@@ -263,6 +272,14 @@ const arrangements = computed(() =>
         ? [{ ...item, task, done }]
         : [];
     }),
+);
+const todayRepeatArrangements = computed(
+  () =>
+    new Map(
+      arrangements.value
+        .filter((item) => item.recurrence)
+        .map((item) => [item.taskId, item]),
+    ),
 );
 const pending = computed(() =>
   arrangements.value.filter((item) => {
@@ -1136,6 +1153,7 @@ async function energy(event: Event) {
               checkbox,
               doneToday,
               doneThisRound,
+              overdue,
             } in taskRows"
             :key="task.id"
             class="task-list-item"
@@ -1277,18 +1295,33 @@ async function energy(event: Event) {
                   >
                 </template>
                 <small v-else-if="task.status === 'abandoned'">主动放弃</small>
+                <small
+                  v-else-if="
+                    store.state.arrangements.some(
+                      (a) => a.taskId === task.id && a.date === date,
+                    )
+                  "
+                  >今日</small
+                >
+                <small v-else-if="task.expectedDate">
+                  <template v-if="!task.startDate">预计完成 </template>
+                  <span
+                    :class="{ 'overdue-date': overdue }"
+                    :title="overdue ? '逾期' : undefined"
+                  >
+                    <span v-if="overdue" class="sr-only">逾期 · </span>
+                    <template v-if="task.startDate"
+                      >{{ task.startDate }} →
+                    </template>
+                    <time :datetime="task.expectedDate">{{
+                      task.expectedDate
+                    }}</time>
+                  </span>
+                </small>
                 <small v-else>{{
-                  store.state.arrangements.some(
-                    (a) => a.taskId === task.id && a.date === date,
-                  )
-                    ? "今日"
-                    : task.startDate && task.expectedDate
-                      ? `${task.startDate} → ${task.expectedDate}`
-                      : task.startDate
-                        ? `预计开始 ${task.startDate}`
-                        : task.expectedDate
-                          ? `预计完成 ${task.expectedDate}`
-                          : statusLabels[task.status]
+                  task.startDate
+                    ? `预计开始 ${task.startDate}`
+                    : statusLabels[task.status]
                 }}</small>
               </span>
             </button>
