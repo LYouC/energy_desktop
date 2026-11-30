@@ -8,7 +8,10 @@ import { WorkspaceDatabase } from "../src/persistence/storage";
 const today = "2026-11-23";
 const tomorrow = "2026-11-24";
 const direct = "direct" as const;
-const proposal = "proposal" as const;
+type Suggestion = Extract<AgentTurn["actions"][number], { type: "proposal" }>;
+function suggest(...actions: Suggestion["actions"]): Suggestion {
+  return { type: "proposal", reason: "按本轮讨论调整。", actions };
+}
 
 function turn(state: State, actions: AgentTurn["actions"], date = today) {
   return applyAgentTurn(
@@ -74,23 +77,18 @@ test("Agent 子任务沿用父规则，已完成轮次新增子任务直接完�
   );
   assert.equal(added.repeatCompletions.length, 1);
   assert.equal(added.repeatSchedules.length, 1);
-  for (const mode of [direct, proposal]) {
+  const update = {
+    type: "updateRecurrence",
+    taskId: child.id,
+    recurrence: { type: "daily" },
+  } as const;
+  const stop = { type: "stopRecurrence", taskId: child.id } as const;
+  for (const operation of [update, stop]) {
     assert.throws(
-      () =>
-        turn(added, [
-          {
-            type: "updateRecurrence",
-            mode,
-            taskId: child.id,
-            recurrence: { type: "daily" },
-          },
-        ]),
+      () => turn(added, [{ ...operation, mode: direct }]),
       /子任务沿用父任务/,
     );
-    assert.throws(
-      () => turn(added, [{ type: "stopRecurrence", mode, taskId: child.id }]),
-      /子任务沿用父任务/,
-    );
+    assert.throws(() => turn(added, [suggest(operation)]), /子任务沿用父任务/);
   }
 });
 
@@ -113,8 +111,19 @@ test("Agent 的直接操作和待接受建议都不能完成未来轮次", () =>
     done: true,
   } as const;
   assert.deepEqual(state.arrangements, []);
-  for (const mode of [direct, proposal])
-    assert.throws(() => turn(state, [{ ...complete, mode }]), /还没到应做日期/);
+  assert.throws(() => turn(state, [complete]), /还没到应做日期/);
+  assert.throws(
+    () =>
+      turn(state, [
+        suggest({
+          type: "setOccurrenceDone",
+          taskId,
+          date: tomorrow,
+          done: true,
+        }),
+      ]),
+    /还没到应做日期/,
+  );
   assert.deepEqual(state.repeatCompletions, []);
   const finished = turn(state, [complete], tomorrow);
   assert.equal(finished.arrangements[0].done, true);
@@ -136,21 +145,20 @@ test("编辑任务同步今日内容，父项完成方案复核当天子任务�
   const parent = original.tasks[0];
   const updated = turn(original, [
     {
-      type: "updateTask",
-      mode: direct,
+      type: "adjustTask",
       taskId: parent.id,
+      mode: direct,
       patch: { title: "新名称" },
     },
   ]);
   assert.equal(updated.arrangements[0].scope, "新名称");
   const doneProposal = turn(updated, [
-    {
+    suggest({
       type: "setOccurrenceDone",
-      mode: proposal,
       taskId: parent.id,
       date: today,
       done: true,
-    },
+    }),
   ]);
   const added = applyCommand(
     doneProposal,
@@ -197,9 +205,9 @@ test("Agent 可创建每天、每周和含首尾的日期范围任务，同轮�
       recurrence: { type: "daily" },
     },
     {
-      type: "updateTask",
-      mode: direct,
+      type: "adjustTask",
       taskId: "stretch",
+      mode: direct,
       patch: { title: "拉伸五分钟" },
     },
     {
@@ -320,13 +328,14 @@ test("规则和当天实例同卡生效，实例过期时整卡失败", () => {
   const original = withDailyTask();
   const taskId = original.tasks[0].id;
   const suggested = turn(original, [
-    { type: "skipOccurrence", mode: proposal, taskId, date: today },
-    {
-      type: "updateRecurrence",
-      mode: proposal,
-      taskId,
-      recurrence: { type: "weekly", weekdays: [5] },
-    },
+    suggest(
+      { type: "skipOccurrence", taskId, date: today },
+      {
+        type: "updateRecurrence",
+        taskId,
+        recurrence: { type: "weekly", weekdays: [5] },
+      },
+    ),
   ]);
   assert.deepEqual(suggested.tasks, original.tasks);
   assert.deepEqual(suggested.arrangements, original.arrangements);
@@ -377,12 +386,7 @@ test("删除模板需要覆盖子任务的明确范围，新增后代使旧建�
     /核实删除范围/,
   );
   const suggested = turn(withChild, [
-    {
-      type: "deleteRecurringTask",
-      mode: proposal,
-      taskId,
-      includeChildren: true,
-    },
+    suggest({ type: "deleteRecurringTask", taskId, includeChildren: true }),
   ]);
   const plan = suggested.proposals.at(-1)!;
   const changes = [
@@ -438,13 +442,12 @@ test("停止并恢复当天安排后，旧的子任务确认卡不能作用于�
     today,
   );
   const suggested = turn(withChild, [
-    {
+    suggest({
       type: "setOccurrenceDone",
-      mode: proposal,
       taskId: child.id,
       date: today,
       done: true,
-    },
+    }),
   ]);
   const changed = turn(suggested, [
     { type: "stopRecurrence", mode: direct, taskId: parent.id },
@@ -480,13 +483,12 @@ test("同一重复规则下移动祖先仍会使后代的当天方案过期", ()
   for (const task of [section, other, child])
     state = applyCommand(state, { type: "saveTask", task }, today);
   const proposed = turn(state, [
-    {
+    suggest({
       type: "setOccurrenceDone",
       taskId: child.id,
-      mode: proposal,
       date: today,
       done: true,
-    },
+    }),
   ]);
   const card = proposed.proposals.at(-1)!;
   const moved = applyCommand(
@@ -525,19 +527,13 @@ test("父任务删除后，原子任务的完成建议无法再执行", () => {
     today,
   );
   const suggested = turn(withChild, [
-    {
-      type: "deleteRecurringTask",
-      mode: proposal,
-      taskId,
-      includeChildren: true,
-    },
-    {
+    suggest({ type: "deleteRecurringTask", taskId, includeChildren: true }),
+    suggest({
       type: "setOccurrenceDone",
-      mode: proposal,
       taskId: child.id,
       date: today,
       done: true,
-    },
+    }),
   ]);
   const plan = suggested.proposals.at(-1)!;
   const resolve = (index: number): AgentTurn["actions"][number] => ({
@@ -600,18 +596,15 @@ test("方案转为重复模板后，旧预计日期变更无法写入", () => {
   const state = applyCommand(emptyState(), { type: "saveTask", task }, today);
   const ruleAction = {
     type: "updateRecurrence",
-    mode: proposal,
     taskId: task.id,
     recurrence: { type: "daily" },
-  } satisfies AgentTurn["actions"][number];
+  } as const;
   const suggested = turn(state, [
-    ruleAction,
-    {
-      type: "updateTask",
-      mode: proposal,
+    suggest(ruleAction, {
+      type: "adjustTask",
       taskId: task.id,
       patch: { expectedDate: tomorrow },
-    },
+    }),
   ]);
   const plan = suggested.proposals.at(-1)!;
   const accept: AgentTurn["actions"][number] = {
@@ -631,18 +624,18 @@ test("方案转为重复模板后，旧预计日期变更无法写入", () => {
     () =>
       turn(repeating, [
         {
-          type: "updateTask",
-          mode: direct,
+          type: "adjustTask",
           taskId: task.id,
+          mode: direct,
           patch: { status: "waiting" },
         },
       ]),
     /重复任务按轮次记录完成/,
   );
   const startingLater = {
-    type: "updateTask",
-    mode: direct,
+    type: "adjustTask",
     taskId: task.id,
+    mode: direct,
     patch: { startDate: tomorrow },
   } satisfies AgentTurn["actions"][number];
   assert.throws(

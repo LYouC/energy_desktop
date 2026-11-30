@@ -289,11 +289,13 @@ test("Agent 不会用普通安排动作覆盖重复实例", () => {
         text: "建议调整",
         actions: [
           {
-            type: "schedule",
+            type: "adjustTask",
             taskId: task.id,
             mode: "proposal",
-            date: "2026-11-20",
-            scope: "复习第二章",
+            reason: "按本轮条件调整。",
+            arrangements: [
+              { target: { date: "2026-11-20", scope: "复习第二章" } },
+            ],
           },
         ],
       }),

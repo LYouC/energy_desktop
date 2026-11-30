@@ -617,7 +617,6 @@ const action = {
     expectedDate: "2026-11-20",
   },
   mode: "direct",
-  quote: "好，就建这个",
 };
 const prepare = {
   name: "prepareTurn",

@@ -416,9 +416,9 @@ test("Agent 从上下文读取用户标注，工具写入和草稿不能更改�
     "high",
   );
   const action = {
-    type: "updateTask",
-    mode: "direct",
+    type: "adjustTask",
     taskId,
+    mode: "direct",
     patch: { title: "进展报告" },
   };
   const updated = applyAgentTurn(marked, sessionId, "把报告改名为进展报告", {
@@ -433,10 +433,15 @@ test("Agent 从上下文读取用户标注，工具写入和草稿不能更改�
     {
       actions: [
         {
-          type: "split",
-          mode: "proposal",
-          taskId,
-          children: [{ title: "初稿", importance: "low" }],
+          type: "proposal",
+          reason: "按本轮条件调整。",
+          actions: [
+            {
+              type: "split",
+              taskId,
+              children: [{ title: "初稿", importance: "low" }],
+            },
+          ],
         },
       ],
     },

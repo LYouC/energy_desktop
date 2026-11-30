@@ -152,12 +152,16 @@ test("A20 今日优化同时看到已安排和待安排任务，部分推进整�
       text: "建议今天核对本周的发票。",
       actions: [
         {
-          type: "split",
-          taskId: parent.id,
-          mode: "proposal",
+          type: "proposal",
           reason: "今天的时间只够处理本周的发票。",
-          children: [
-            { title: "核对本周发票", todayScope: "核对本周已收到的发票" },
+          actions: [
+            {
+              type: "split",
+              taskId: parent.id,
+              children: [
+                { title: "核对本周发票", todayScope: "核对本周已收到的发票" },
+              ],
+            },
           ],
         },
       ],
@@ -264,6 +268,43 @@ test("Agent 动作与草稿拒绝未知字段", () => {
   );
 });
 
+test("Agent 协议仅接受目标状态和完整的组合提案", () => {
+  const taskId = "task";
+  const patch = { title: "新名称" };
+  const edit = { type: "adjustTask", taskId, patch };
+  for (const action of [
+    { type: "updateTask", taskId, patch, mode: "direct" },
+    {
+      type: "schedule",
+      taskId,
+      date: "2026-11-17",
+      scope: "核对材料",
+      mode: "direct",
+    },
+    { type: "unschedule", taskId, date: "2026-11-17", mode: "direct" },
+    {
+      type: "split",
+      taskId,
+      children: [{ title: "前置核对" }],
+      mode: "proposal",
+      reason: "降低负担",
+    },
+    { type: "proposal", reason: "改名", actions: [edit] },
+    { ...edit, mode: "direct", proposalGroup: 0 },
+  ])
+    assert.equal(
+      agentTurnSchema.safeParse({ text: "已核对", actions: [action] }).success,
+      false,
+    );
+  assert.equal(
+    agentTurnSchema.safeParse({
+      text: "已核对",
+      actions: [{ ...edit, mode: "direct" }],
+    }).success,
+    true,
+  );
+});
+
 test("直接采用相同拆分会接受原方案且重试不重复子任务", () => {
   const initial = fixture();
   const taskId = initial.tasks[0].id;
@@ -276,7 +317,13 @@ test("直接采用相同拆分会接受原方案且重试不重复子任务", ()
     "怎么拆分",
     {
       text: "拆分待接受",
-      actions: [{ type: "split", taskId, children, mode: "proposal" }],
+      actions: [
+        {
+          type: "proposal",
+          reason: "按本轮条件调整。",
+          actions: [{ type: "split", taskId, children }],
+        },
+      ],
     },
   );
   const proposalId = proposed.proposals[0].id;
@@ -356,12 +403,17 @@ test("更新安排建议待接受，接受后父转子只有一个安排", () =>
       text: "建议缩小范围",
       actions: [
         {
-          type: "updateArrangement",
-          taskId: parentId,
-          date: "2026-11-17",
-          targetTaskId: childId,
-          scope: "列三个讨论问题",
-          mode: "proposal",
+          type: "proposal",
+          reason: "按本轮条件调整。",
+          actions: [
+            {
+              type: "updateArrangement",
+              taskId: parentId,
+              date: "2026-11-17",
+              targetTaskId: childId,
+              scope: "列三个讨论问题",
+            },
+          ],
         },
       ],
     },
@@ -387,12 +439,17 @@ test("源安排所属任务变化后拒绝旧替换方案并保留完整状态",
     text: "建议调整",
     actions: [
       {
-        type: "updateArrangement",
-        taskId: parentId,
-        date: "2026-11-17",
-        targetTaskId: childId,
-        scope: "三个问题",
-        mode: "proposal",
+        type: "proposal",
+        reason: "按本轮条件调整。",
+        actions: [
+          {
+            type: "updateArrangement",
+            taskId: parentId,
+            date: "2026-11-17",
+            targetTaskId: childId,
+            scope: "三个问题",
+          },
+        ],
       },
     ],
   });
@@ -431,11 +488,12 @@ test("同任务改安排范围保持今日顺序及其他任务安排", () => {
     text: "已更新",
     actions: [
       {
-        type: "updateArrangement",
+        type: "adjustTask",
         taskId: parentId,
-        date: "2026-11-17",
-        scope: "列三个讨论问题",
         mode: "direct",
+        arrangements: [
+          { fromDate: "2026-11-17", target: { scope: "列三个讨论问题" } },
+        ],
       },
     ],
   });
@@ -465,37 +523,38 @@ test("修改不存在的源安排被拒绝且不产生新安排", () => {
           },
         ],
       }),
-    /已存在的原taskId/,
+    /原安排已不存在/,
   );
   assert.deepEqual(state, before);
 });
 
 test("改派与原任务的预计完成日期一起确认，卡内保留两端任务", () => {
   const { state, parentId, childId } = arrangementFixture();
-  const actions = [
-    {
-      type: "updateArrangement",
-      mode: "proposal",
-      taskId: parentId,
-      targetTaskId: childId,
-      date: "2026-11-17",
-      scope: "写提纲",
-      reason: "单独推进提纲",
-    },
-    {
-      type: "updateTask",
-      mode: "proposal",
-      taskId: parentId,
-      patch: { expectedDate: "2026-11-18" },
-    },
-  ];
+  const linked = {
+    type: "proposal",
+    reason: "单独推进提纲",
+    actions: [
+      {
+        type: "updateArrangement",
+        taskId: parentId,
+        targetTaskId: childId,
+        date: "2026-11-17",
+        scope: "写提纲",
+      },
+      {
+        type: "adjustTask",
+        taskId: parentId,
+        patch: { expectedDate: "2026-11-18" },
+      },
+    ],
+  };
   const planned = applyAgentTurn(
     state,
     state.activeSessionId,
     "建议把提纲交给子任务做",
     {
       text: "建议改派并更新报告完成日期。",
-      actions,
+      actions: [linked],
     },
   );
   assert.throws(
@@ -503,11 +562,12 @@ test("改派与原任务的预计完成日期一起确认，卡内保留两端�
       applyAgentTurn(state, state.activeSessionId, "同时调整两个任务", {
         text: "建议更新两端字段。",
         actions: [
-          ...actions,
+          linked,
           {
-            type: "updateTask",
-            mode: "proposal",
+            type: "adjustTask",
             taskId: childId,
+            mode: "proposal",
+            reason: "按本轮条件调整。",
             patch: { expectedDate: "2026-11-18" },
           },
         ],
@@ -549,20 +609,30 @@ test("同源替代方案接受一项后另一项失效，同批冲突原子回�
       text: "两个替代候选",
       actions: [
         {
-          type: "updateArrangement",
-          taskId: parentId,
-          date: "2026-11-17",
-          targetTaskId: childId,
-          scope: "A",
-          mode: "proposal",
+          type: "proposal",
+          reason: "按本轮条件调整。",
+          actions: [
+            {
+              type: "updateArrangement",
+              taskId: parentId,
+              date: "2026-11-17",
+              targetTaskId: childId,
+              scope: "A",
+            },
+          ],
         },
         {
-          type: "updateArrangement",
-          taskId: parentId,
-          date: "2026-11-17",
-          targetTaskId: alternate.id,
-          scope: "B",
-          mode: "proposal",
+          type: "proposal",
+          reason: "按本轮条件调整。",
+          actions: [
+            {
+              type: "updateArrangement",
+              taskId: parentId,
+              date: "2026-11-17",
+              targetTaskId: alternate.id,
+              scope: "B",
+            },
+          ],
         },
       ],
     },
@@ -608,7 +678,6 @@ test("自然确认按整卡接受，明确缩小范围时只执行新授权", ()
     type: "split",
     taskId,
     children: [{ title: "提纲", description: "列出讨论问题" }],
-    mode: "proposal",
   } as const;
   const state = applyAgentTurn(
     initial,
@@ -617,13 +686,19 @@ test("自然确认按整卡接受，明确缩小范围时只执行新授权", ()
     {
       text: "待接受的调整",
       actions: [
-        split,
         {
-          type: "schedule",
-          taskId,
-          date: "2026-11-16",
-          scope: "整理材料",
-          mode: "proposal",
+          type: "proposal",
+          reason: "准备这项工作的材料。",
+          actions: [
+            split,
+            {
+              type: "adjustTask",
+              taskId,
+              arrangements: [
+                { target: { date: "2026-11-16", scope: "整理材料" } },
+              ],
+            },
+          ],
         },
       ],
     },
@@ -681,14 +756,17 @@ test("建立任务与待接受拆分可同轮提交，引用由应用分配", ()
           ref: "new-report",
           patch: { description: "提交报告" },
           mode: "direct",
-          quote: "记下报告",
         },
         {
-          type: "split",
-          taskId: "new-report",
-          children: [{ title: "提纲", description: "列出讨论问题" }],
-          mode: "proposal",
-          quote: "给个拆分建议",
+          type: "proposal",
+          reason: "按本轮条件调整。",
+          actions: [
+            {
+              type: "split",
+              taskId: "new-report",
+              children: [{ title: "提纲", description: "列出讨论问题" }],
+            },
+          ],
         },
       ],
     },
@@ -710,13 +788,15 @@ test("移动安排直接生效且不会保留旧日重复安排", () => {
     text: "已移动",
     actions: [
       {
-        type: "schedule",
+        type: "adjustTask",
         taskId: state.tasks[0].id,
-        date: "2026-11-17",
-        fromDate: "2026-11-16",
-        scope: "二十分钟",
         mode: "direct",
-        quote: "把英语移到明天",
+        arrangements: [
+          {
+            fromDate: "2026-11-16",
+            target: { date: "2026-11-17", scope: "二十分钟" },
+          },
+        ],
       },
     ],
   });
@@ -731,11 +811,10 @@ test("说明更新保存停点，预计日期与安排独立", () => {
     text: "记下了",
     actions: [
       {
-        type: "updateTask",
+        type: "adjustTask",
         taskId: state.tasks[0].id,
-        patch: { description: "缺少材料，下一步询问材料" },
         mode: "direct",
-        quote: "没拿到材料",
+        patch: { description: "缺少材料，下一步询问材料" },
       },
     ],
   });
@@ -767,14 +846,12 @@ test("后续重复创建失败会撤回整轮早先操作", () => {
             title: "报告",
             patch: {},
             mode: "direct",
-            quote: "记下报告",
           },
           {
             type: "createTask",
             title: "报告",
             patch: {},
             mode: "direct",
-            quote: "添加英语",
           },
         ],
       }),
@@ -788,11 +865,15 @@ test("不能跨会话接受方案，接受重试只生效一次", () => {
     text: "拆分建议",
     actions: [
       {
-        type: "split",
-        taskId: state.tasks[0].id,
-        children: [{ title: "朗读", description: "读一页" }],
-        mode: "proposal",
-        quote: "建议怎么拆分",
+        type: "proposal",
+        reason: "按本轮条件调整。",
+        actions: [
+          {
+            type: "split",
+            taskId: state.tasks[0].id,
+            children: [{ title: "朗读", description: "读一页" }],
+          },
+        ],
       },
     ],
   });
@@ -806,7 +887,6 @@ test("不能跨会话接受方案，接受重试只生效一次", () => {
         cardIds: [proposal.cards[0].id],
         accept: true,
         mode: "direct",
-        quote: "接受这项",
       },
     ],
   };
@@ -837,22 +917,15 @@ function invoiceAdjustmentFixture(db: WorkspaceDatabase, today: string) {
     date: today,
     scope: "核对发票",
   });
-  const move = {
-    type: "schedule",
+  const adjustment = {
+    type: "adjustTask",
     mode: "proposal",
     taskId: invoice.id,
-    fromDate: today,
-    date: tomorrow,
-    scope: "核对发票",
     reason: "给今天的报告留出时间",
-  };
-  const update = {
-    type: "updateTask",
-    mode: "proposal",
-    taskId: invoice.id,
     patch: { expectedDate: tomorrow },
+    arrangements: [{ fromDate: today, target: { date: tomorrow } }],
   };
-  return { state, invoice, move, update, tomorrow };
+  return { state, invoice, adjustment, tomorrow };
 }
 
 test("普通任务目标日程可改范围和取消，冲突或最终字段不合法时整份回滚", () => {
@@ -929,8 +1002,7 @@ test("A18 整卡改期与预计日期联动，A06 的另一任务可以单独拒
   const {
     state: initial,
     invoice,
-    move,
-    update,
+    adjustment,
     tomorrow,
   } = invoiceAdjustmentFixture(db, today);
   const report = { ...newTask(), title: "报告" };
@@ -945,14 +1017,13 @@ test("A18 整卡改期与预计日期联动，A06 的另一任务可以单独拒
     {
       text: "建议调整发票和报告的安排。",
       actions: [
-        move,
-        update,
+        adjustment,
         {
-          type: "schedule",
-          mode: "proposal",
+          type: "adjustTask",
           taskId: report.id,
-          date: today,
-          scope: "完成初稿",
+          mode: "proposal",
+          reason: "按本轮条件调整。",
+          arrangements: [{ target: { date: today, scope: "完成初稿" } }],
         },
       ],
     },
@@ -962,7 +1033,7 @@ test("A18 整卡改期与预计日期联动，A06 的另一任务可以单独拒
   const [proposal] = suggested.proposals;
   assert.equal(proposal.cards.length, 2);
   const [invoiceCard, reportCard] = proposal.cards;
-  assert.equal(invoiceCard.reason, move.reason);
+  assert.equal(invoiceCard.reason, adjustment.reason);
   const resolve = {
     type: "resolve" as const,
     proposalId: proposal.id,
@@ -1002,14 +1073,14 @@ test("A18 日期校验失败回滚已预先应用的改期，保留待接受状�
   const today = "2026-11-20";
   const db = new WorkspaceDatabase(":memory:", () => today);
   t.after(() => db.close());
-  const { state, move, update } = invoiceAdjustmentFixture(db, today);
+  const { state, adjustment } = invoiceAdjustmentFixture(db, today);
   const invalid = db.commitAgentTurn(
     state.revision,
     state.activeSessionId,
     "建议改期",
     {
       text: "建议调整安排与完成日期。",
-      actions: [move, { ...update, patch: { expectedDate: "2026-11-19" } }],
+      actions: [{ ...adjustment, patch: { expectedDate: "2026-11-19" } }],
     },
   );
   const bad = invalid.proposals.at(-1)!;
@@ -1026,7 +1097,7 @@ test("A18 日期校验失败回滚已预先应用的改期，保留待接受状�
   assert.deepEqual(db.load(), invalid);
 });
 
-test("一张卡只保留连续移期的最终安排，并按完整日期组合校验", () => {
+test("一张卡直接记录移期终点，并按完整日期组合校验", () => {
   const task = {
     ...newTask(),
     title: "整理发票",
@@ -1043,7 +1114,6 @@ test("一张卡只保留连续移期的最终安排，并按完整日期组合�
     date: "2026-11-20",
     scope: "先核对发票",
   });
-  const options = { taskId: task.id, mode: "proposal" };
   const planned = applyAgentTurn(
     initial,
     initial.activeSessionId,
@@ -1052,26 +1122,18 @@ test("一张卡只保留连续移期的最终安排，并按完整日期组合�
       text: "建议改到 22 日。",
       actions: [
         {
-          ...options,
-          type: "schedule",
-          fromDate: "2026-11-20",
-          date: "2026-11-21",
-          scope: "先核对发票",
+          type: "adjustTask",
+          taskId: task.id,
+          mode: "proposal",
           reason: "给今天的报告让出时间",
+          patch: { startDate: "2026-11-22", expectedDate: "2026-11-23" },
+          arrangements: [
+            {
+              fromDate: "2026-11-20",
+              target: { date: "2026-11-22", scope: "核对并登记发票" },
+            },
+          ],
         },
-        {
-          ...options,
-          type: "schedule",
-          fromDate: "2026-11-21",
-          date: "2026-11-22",
-          scope: "核对并登记发票",
-        },
-        {
-          ...options,
-          type: "updateTask",
-          patch: { expectedDate: "2026-11-23" },
-        },
-        { ...options, type: "updateTask", patch: { startDate: "2026-11-22" } },
       ],
     },
   );
@@ -1096,42 +1158,27 @@ test("一张卡只保留连续移期的最终安排，并按完整日期组合�
   );
 });
 
-test("连续移期会移除本卡先前在中间日期新增的安排", () => {
+test("目标状态引用本轮拟新增的日程时退回，请直接指定最终日期", () => {
   const task = { ...newTask(), title: "整理发票" };
-  let initial = applyCommand(emptyState(), {
-    type: "saveTask",
-    task,
-  });
-  initial = applyCommand(initial, {
-    type: "schedule",
-    taskId: task.id,
-    date: "2026-11-20",
-    scope: "核对发票",
-  });
-  const base = {
-    type: "schedule",
-    mode: "proposal",
-    taskId: task.id,
-    scope: "核对发票",
-  };
-  const planned = applyAgentTurn(initial, initial.activeSessionId, "建议改期", {
-    text: "建议安排到 22 日。",
-    actions: [
-      { ...base, date: "2026-11-21", reason: "给今天留出时间" },
-      { ...base, fromDate: "2026-11-20", date: "2026-11-21" },
-      { ...base, fromDate: "2026-11-21", date: "2026-11-22" },
-    ],
-  });
-  const [proposal] = planned.proposals;
-  const accepted = applyCommand(planned, {
-    type: "resolve",
-    proposalId: proposal.id,
-    cardIds: [proposal.cards[0].id],
-    accept: true,
-  });
-  assert.deepEqual(
-    accepted.arrangements.map(({ date }) => date),
-    ["2026-11-22"],
+  const state = { ...emptyState(), tasks: [task] };
+  assert.throws(
+    () =>
+      applyAgentTurn(state, state.activeSessionId, "建议改期", {
+        text: "建议安排到 22 日。",
+        actions: [
+          {
+            type: "adjustTask",
+            taskId: task.id,
+            mode: "proposal",
+            reason: "给今天留出时间",
+            arrangements: [
+              { target: { date: "2026-11-21" } },
+              { fromDate: "2026-11-21", target: { date: "2026-11-22" } },
+            ],
+          },
+        ],
+      }),
+    /原安排 2026-11-21 已不存在/,
   );
 });
 
@@ -1152,15 +1199,13 @@ test("数据库Agent整轮事务失败保持原状态并检查版本", () => {
               title: "报告",
               patch: {},
               mode: "direct",
-              quote: "记下报告",
             },
             {
-              type: "schedule",
+              type: "adjustTask",
               taskId: "missing",
-              date: "2026-11-17",
-              scope: "范围",
               mode: "proposal",
-              quote: "记下报告",
+              reason: "按本轮条件调整。",
+              arrangements: [{ target: { date: "2026-11-17", scope: "范围" } }],
             },
           ],
         },
@@ -1201,7 +1246,6 @@ test("自然确认可采用模型整理的标题与说明", () => {
         title: "整理项目复盘材料",
         patch: { description: "整理出用于项目复盘的材料目录" },
         mode: "direct",
-        quote: "模型对多轮交流的概括",
       },
     ],
   });
@@ -1247,7 +1291,6 @@ test("草拟任务随会话持久化，自然确认创建后可清除草稿", ()
           title: "整理复盘材料",
           patch: { description: "整理出材料目录" },
           mode: "direct",
-          quote: "好，就建这个",
         },
       ],
     },

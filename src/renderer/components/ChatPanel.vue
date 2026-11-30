@@ -311,39 +311,14 @@ function newSession() {
   switchSession(crypto.randomUUID());
 }
 function cardSummaries(card: AdjustmentCard) {
-  const patch: NonNullable<Change["patch"]> = Object.assign(
-    {},
-    ...card.changes
-      .filter((change) => change.type === "update")
-      .map((change) => change.patch),
-  );
-  const removals = card.changes.filter(
-    (change) => change.type === "unschedule",
-  );
-  const schedules = card.changes.filter((change) => change.type === "schedule");
-  const [removal] = removals;
-  const [schedule] = schedules;
-  const move =
-    removals.length === 1 &&
-    schedules.length === 1 &&
-    !schedule.fromDate &&
-    removal.date !== schedule.date;
+  const patch = card.changes.find((change) => change.type === "update")?.patch;
   const summaries = card.changes
-    .filter(
-      (change) => change.type !== "update" && !(move && change === removal),
-    )
-    .map((change) =>
-      changeSummary(
-        move && change === schedule
-          ? {
-              ...change,
-              fromDate: removal.date,
-              originalScope: removal.originalScope,
-            }
-          : change,
-      ),
-    );
-  return [...summaries, ...fieldSummaries(patch, card.previousExpectedDate)];
+    .filter((change) => change.type !== "update")
+    .map(changeSummary);
+  return [
+    ...summaries,
+    ...fieldSummaries(patch ?? {}, card.previousExpectedDate),
+  ];
 }
 function changeSummary(change: Change) {
   switch (change.type) {

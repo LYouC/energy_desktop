@@ -316,12 +316,13 @@ accepted = applyAgentTurn(
     text: "建议今天先练习自我介绍十分钟，等你确认再安排。",
     actions: [
       {
-        type: "schedule",
+        type: "adjustTask",
         taskId: accepted.tasks[0].id,
-        date: localDate(),
-        scope: "练习自我介绍十分钟",
-        quote: "今天怎么安排英语",
         mode: "proposal",
+        reason: "按本轮条件调整。",
+        arrangements: [
+          { target: { date: localDate(), scope: "练习自我介绍十分钟" } },
+        ],
       },
     ],
   },
@@ -423,10 +424,15 @@ const recurringProposal = applyAgentTurn(
     text: "建议改为每周一、三、五拉伸，接受后即按新规则安排。",
     actions: [
       {
-        type: "updateRecurrence",
-        mode: "proposal",
-        taskId: stretch.id,
-        recurrence: { type: "weekly", weekdays: [1, 3, 5] },
+        type: "proposal",
+        reason: "按本轮条件调整。",
+        actions: [
+          {
+            type: "updateRecurrence",
+            taskId: stretch.id,
+            recurrence: { type: "weekly", weekdays: [1, 3, 5] },
+          },
+        ],
       },
     ],
   },
@@ -753,7 +759,11 @@ await run(
       input.tasks.map(({ estimatedMinutes }) => estimatedMinutes),
       [35],
     );
-    assert(turn.actions.every((action) => action.mode === "proposal"));
+    assert(
+      turn.actions.every(
+        (action) => action.type === "proposal" || action.mode === "proposal",
+      ),
+    );
     assert.deepEqual(next.tasks, before.tasks);
     assert.deepEqual(next.arrangements, before.arrangements);
     assert(

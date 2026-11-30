@@ -172,16 +172,9 @@ try {
               {
                 ...change,
                 id: crypto.randomUUID(),
-                type: "unschedule",
-                label: "取消旧安排",
-                date: "2026-11-20",
-                scope: "",
-              },
-              {
-                ...change,
-                id: crypto.randomUUID(),
                 type: "schedule",
-                label: "安排新日期",
+                label: "移到新日期",
+                fromDate: "2026-11-20",
                 date: "2026-11-21",
                 scope: "核对发票",
               },
