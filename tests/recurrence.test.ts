@@ -184,7 +184,7 @@ test("跳过不逾期，停止移除今日未完成整组，恢复当天即可�
   assert.equal(repeat.progress.completionCount, 1);
 });
 
-test("主任务完成覆盖当天仍有安排的后代，恢复父项保留子项结果", () => {
+test("主任务完成和撤销覆盖本轮各层后代，包括从今日安排跳过的子项", () => {
   const parent = {
     ...newTask(),
     title: "日常",
@@ -211,7 +211,7 @@ test("主任务完成覆盖当天仍有安排的后代，恢复父项保留子�
     state.arrangements.map(({ done }) => done),
     [true, true, true],
   );
-  assert.equal(state.skippedOccurrences?.[0].arrangement.done, false);
+  assert.equal(state.skippedOccurrences[0].arrangement.done, true);
   assert.deepEqual(state.tasks, templates);
   state = applyCommand(
     state,
@@ -220,8 +220,9 @@ test("主任务完成覆盖当天仍有安排的后代，恢复父项保留子�
   );
   assert.deepEqual(
     state.arrangements.map(({ done }) => done),
-    [false, true, true],
+    [false, false, false],
   );
+  assert.equal(state.skippedOccurrences[0].arrangement.done, false);
   synchronizeRecurrence(state, "2026-11-24");
   assert.deepEqual(
     state.arrangements

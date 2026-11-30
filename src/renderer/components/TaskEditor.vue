@@ -2,20 +2,24 @@
 import { ref, computed } from "vue";
 import Modal from "./Modal.vue";
 import Button from "./ui/button/Button.vue";
+import TaskProgressBar from "./TaskProgressBar.vue";
 import { useWorkspace } from "@/stores/workspace";
 import {
   affectedRecurringTasks,
   recurrenceLabel,
-  taskProgressForDate,
+  taskStatusLabel,
   weekdays,
 } from "../lib/recurrence";
 import { nextRecurrenceDate } from "../../domain/recurrence";
+import { taskProgressReader } from "../../domain/progress";
 import {
   newTask,
   statusLabels,
   importanceLabels,
   recurrenceRuleSchema,
+  progressStages,
   taskSubtreeIds,
+  type ProgressStage,
   type RecurrenceRule,
   type Task,
 } from "../../domain/model";
@@ -133,23 +137,85 @@ const open = computed({
 const error = ref("");
 const deleting = ref(false);
 const busy = ref(false);
+const selectedProgress = ref<{ stage: ProgressStage; date?: string }>();
 
-const existing = computed(() =>
-  store.state.tasks.some((task) => task.id === props.task.id),
+const savedTask = computed(() =>
+  store.state.tasks.find((task) => task.id === props.task.id),
 );
+const existing = computed(() => Boolean(savedTask.value));
+const readProgress = computed(() =>
+  taskProgressReader(store.state, props.date),
+);
+const progress = computed(() =>
+  readProgress.value(savedTask.value ?? draft.value),
+);
+const sameProgressScope = computed(
+  () => !ruleChanged.value && draft.value.parentId === props.task.parentId,
+);
+const canChooseStage = computed(
+  () =>
+    sameProgressScope.value &&
+    !parentCompleted.value &&
+    (effectiveRule.value
+      ? progress.value.canChange
+      : draft.value.status !== "abandoned"),
+);
+const displayedStage = computed(() => {
+  if (
+    selectedProgress.value &&
+    selectedProgress.value.date === (progress.value.roundDate ?? undefined)
+  )
+    return selectedProgress.value.stage;
+  if (!effectiveRule.value && draft.value.status !== savedTask.value?.status)
+    return draft.value.status === "done"
+      ? 4
+      : progress.value.done
+        ? 0
+        : progress.value.stage;
+  return progress.value.stage;
+});
+const displayedProgress = computed(() =>
+  progress.value.automatic
+    ? progress.value
+    : {
+        ...progress.value,
+        stage: displayedStage.value,
+        percent: displayedStage.value * 25,
+      },
+);
+function chooseStage(event: Event) {
+  selectedProgress.value = {
+    stage: Number((event.target as HTMLSelectElement).value) as ProgressStage,
+    date: progress.value.roundDate ?? undefined,
+  };
+}
+function changeTaskStatus(event: Event) {
+  const status = (event.target as HTMLSelectElement).value;
+  if (
+    status === "done" ||
+    status === "abandoned" ||
+    selectedProgress.value?.stage === 4
+  )
+    selectedProgress.value = undefined;
+}
 const children = computed(() =>
   store.state.tasks
     .filter((task) => task.parentId === props.task.id)
-    .map((task) => ({
-      task,
-      ...taskProgressForDate(
+    .map((task) => {
+      const progress = readProgress.value(task);
+      return {
         task,
-        store.state.arrangements.find(
-          (item) => item.taskId === task.id && item.date === props.date,
+        progress,
+        label: taskStatusLabel(
+          task,
+          Boolean(store.recurrences.get(task.id)),
+          progress.done,
+          store.state.arrangements.some(
+            (item) => item.taskId === task.id && item.date === props.date,
+          ),
         ),
-        Boolean(store.recurrences.get(task.id)),
-      ),
-    })),
+      };
+    }),
 );
 const repeatDescendants = computed(() =>
   affectedRecurringTasks(store.state.tasks, [props.task.id]).filter(
@@ -172,9 +238,39 @@ async function save(addChild = false) {
     await store.dispatch({
       type: "saveTask",
       task: { ...draft.value, recurrence: recurrence.value },
+      ...(selectedProgress.value &&
+      draft.value.progressEnabled &&
+      !progress.value.automatic &&
+      sameProgressScope.value
+        ? { progress: selectedProgress.value }
+        : {}),
     });
     if (addChild) emit("edit", newTask(draft.value.id));
     else emit("close");
+  } catch (cause) {
+    error.value = String(cause);
+  } finally {
+    busy.value = false;
+  }
+}
+async function toggleRoundDone() {
+  const { roundDate, done, canChange } = progress.value;
+  if (busy.value || !roundDate || !canChange) return;
+  if (savedTask.value?.version !== draft.value.version) {
+    error.value = "任务已更新，请重新打开详情。";
+    return;
+  }
+  busy.value = true;
+  error.value = "";
+  try {
+    await store.dispatch({
+      type: "setOccurrenceDone",
+      taskId: draft.value.id,
+      date: roundDate,
+      done: !done,
+    });
+    draft.value.version = savedTask.value!.version;
+    selectedProgress.value = undefined;
   } catch (cause) {
     error.value = String(cause);
   } finally {
@@ -230,7 +326,7 @@ async function toggleRecurrence() {
         <label v-if="!effectiveRule || (recurrence && inactive)">
           任务状态<select v-if="parentCompleted" value="done" disabled>
             <option value="done">{{ statusLabels.done }}</option></select
-          ><select v-else v-model="draft.status">
+          ><select v-else v-model="draft.status" @change="changeTaskStatus">
             <option
               v-for="(label, value) in statusLabels"
               :key="value"
@@ -301,13 +397,71 @@ async function toggleRecurrence() {
         />
       </label>
       <label
-        >所属任务<select v-model="draft.parentId">
+        >所属任务<select
+          v-model="draft.parentId"
+          @change="selectedProgress = undefined"
+        >
           <option :value="null">独立任务</option>
           <option v-for="task in parentOptions" :key="task.id" :value="task.id">
             {{ task.title }}
           </option>
         </select></label
       >
+      <label v-if="draft.parentId">
+        进度权重
+        <input
+          v-model.number="draft.progressWeight"
+          type="number"
+          :min="Number.MIN_VALUE"
+          step="any"
+          required
+        />
+      </label>
+      <section class="form-section">
+        <label class="progress-toggle">
+          <input
+            v-model="draft.progressEnabled"
+            type="checkbox"
+            @change="selectedProgress = undefined"
+          />
+          启用进度条
+        </label>
+        <p v-if="savedRecurrence && progress.roundDate" class="muted">
+          应做日期
+          <time :datetime="progress.roundDate">{{ progress.roundDate }}</time>
+        </p>
+        <template v-if="draft.progressEnabled && sameProgressScope">
+          <TaskProgressBar :progress="displayedProgress" />
+          <label v-if="!progress.automatic && canChooseStage">
+            进度档位
+            <select :value="displayedStage" @change="chooseStage">
+              <option
+                v-for="(label, stage) in progressStages"
+                :key="label"
+                :value="stage"
+              >
+                {{ label }}
+              </option>
+            </select>
+          </label>
+        </template>
+        <Button
+          v-if="savedRecurrence && sameProgressScope && progress.canChange"
+          type="button"
+          variant="outline"
+          :disabled="busy"
+          @click="toggleRoundDone"
+          >{{ progress.done ? "撤销本轮完成" : "完成本轮" }}</Button
+        >
+        <p
+          v-if="
+            progress.automatic && (progress.done || draft.status === 'done')
+          "
+          class="muted"
+        >
+          完成会同时完成各层子任务。撤销完成会将各层子任务的进度归零。
+        </p>
+      </section>
       <p v-if="draft.status === 'done' && !effectiveRule" class="notice">
         请确认这件事已经完成。子任务完成，不会自动完成父任务。
       </p>
@@ -361,6 +515,10 @@ async function toggleRecurrence() {
           @click="emit('edit', child.task)"
         >
           {{ child.label }} · {{ child.task.title }}
+          <TaskProgressBar
+            v-if="child.task.progressEnabled"
+            :progress="child.progress"
+          />
         </button>
         <Button
           type="button"

@@ -31,6 +31,8 @@ import ManageBar from "./components/ManageBar.vue";
 import ManageToggle from "./components/ManageToggle.vue";
 import TaskEditor from "./components/TaskEditor.vue";
 import TaskCard from "./components/TaskCard.vue";
+import TaskProgressBar from "./components/TaskProgressBar.vue";
+import { taskProgressReader } from "../domain/progress";
 import ChatPanel from "./components/ChatPanel.vue";
 import WindowTitleBar from "./components/WindowTitleBar.vue";
 import { taskGroups, taskGroupRows } from "./lib/taskGroups";
@@ -45,7 +47,6 @@ import {
   completedUnscheduledTasksDue,
   isArrangementDone,
   isArrangementPending,
-  hasCompletedTaskAncestor,
   schedulableTodayTasks,
   unscheduledTasksDue,
 } from "../domain/operations";
@@ -205,52 +206,34 @@ const visibleTasks = computed(() =>
       matchesCompletionFilter(task),
   ),
 );
+const readProgress = computed(() =>
+  taskProgressReader(store.state, date.value),
+);
 const taskRows = computed(() =>
   taskGroupRows(
     taskGroups(visibleTasks.value, (task) => task.id, tasksById.value),
   ).map((row) => {
-    const { id, status, expectedDate } = row.item;
-    const repeat = repeatStatuses.value.get(id);
-    const undo = repeat?.undo;
-    const sourceId = store.recurrences.get(id)?.sourceId;
-    const sourceRepeat =
-      sourceId && sourceId !== id
-        ? repeatStatuses.value.get(sourceId)
-        : undefined;
-    const ancestorDoneToday =
-      Boolean(sourceId) &&
-      taskAncestorIds(tasksById.value, id).some((ancestorId) =>
-        completedTodayIds.value.has(ancestorId),
-      );
-    const childOccurrence =
-      sourceRepeat && !sourceRepeat.stopped && !ancestorDoneToday
-        ? todayRepeatArrangements.value.get(id)
-        : undefined;
-    const due =
-      undo ?? (repeat?.canComplete ? repeat.target : childOccurrence?.date);
-    const checked = status === "done";
-    const checkbox = due
-      ? {
-          date: due,
-          checked: Boolean(undo || childOccurrence?.done),
-          disabled: false,
-        }
-      : sourceId
+    const task = row.item;
+    const progress = readProgress.value(task);
+    const repeat = repeatStatuses.value.get(task.id);
+    const recurring = Boolean(store.recurrences.get(task.id));
+    const checkbox =
+      recurring && !progress.canChange
         ? null
         : {
-            date: null,
-            checked,
-            disabled:
-              status === "abandoned" ||
-              (checked && hasCompletedTaskAncestor(tasksById.value, id)),
+            date: progress.roundDate,
+            checked: progress.done,
+            disabled: !progress.canChange,
           };
     return {
       ...row,
+      progress,
       repeat,
-      doneToday: completedTodayIds.value.has(id) || ancestorDoneToday,
-      doneThisRound: Boolean(undo || sourceRepeat?.undo),
+      doneToday:
+        recurring && progress.done && progress.roundDate === date.value,
+      doneThisRound: recurring && progress.done,
       checkbox,
-      overdue: Boolean(expectedDate && expectedDate < date.value),
+      overdue: Boolean(task.expectedDate && task.expectedDate < date.value),
     };
   }),
 );
@@ -266,20 +249,7 @@ const arrangements = computed(() =>
         : [];
     }),
 );
-const todayRepeatArrangements = computed(
-  () =>
-    new Map(
-      arrangements.value
-        .filter((item) => item.recurrence)
-        .map((item) => [item.taskId, item]),
-    ),
-);
-const pending = computed(() =>
-  arrangements.value.filter((item) => {
-    const source = store.recurrences.get(item.taskId)?.sourceId;
-    return !item.done && (!source || !completedTodayIds.value.has(source));
-  }),
-);
+const pending = computed(() => arrangements.value.filter((item) => !item.done));
 const dueToday = computed(() => unscheduledTasksDue(store.state, date.value));
 const completedDueToday = computed(() =>
   completedUnscheduledTasksDue(store.state, date.value),
@@ -897,6 +867,7 @@ async function energy(event: Event) {
               :key="item.taskId"
               :task="item.task"
               :arrangement="item"
+              :read-progress="readProgress"
               selectable
               :selected="isSelected(item.taskId)"
               @select="toggleSelection"
@@ -908,6 +879,7 @@ async function energy(event: Event) {
               :key="focused.item.taskId"
               :task="focused.item.task"
               :arrangement="focused.item"
+              :read-progress="readProgress"
               :subtasks="focused.subtasks"
               :focused-task-id="focusedTaskId"
               :due-task-ids="dueTaskIds"
@@ -948,6 +920,7 @@ async function energy(event: Event) {
                 :key="item.taskId"
                 :task="item.task"
                 :arrangement="item"
+                :read-progress="readProgress"
                 :subtasks="subtasks"
                 :due-task-ids="dueTaskIds"
                 :move-task-id="anchor.taskId"
@@ -983,9 +956,15 @@ async function energy(event: Event) {
                 >
                   <Square :size="17" />
                 </button>
-                <button class="task-name" type="button" @click="edit(task)">
-                  {{ task.title }}
-                </button>
+                <div>
+                  <button class="task-name" type="button" @click="edit(task)">
+                    {{ task.title }}
+                  </button>
+                  <TaskProgressBar
+                    v-if="task.progressEnabled"
+                    :progress="readProgress(task)"
+                  />
+                </div>
                 <Button
                   variant="ghost"
                   :disabled="schedulingToday"
@@ -1008,6 +987,7 @@ async function energy(event: Event) {
               :key="item.taskId"
               :task="item.task"
               :arrangement="item"
+              :read-progress="readProgress"
               :subtasks="subtasks"
               :due-task-ids="dueTaskIds"
               @edit="edit"
@@ -1018,7 +998,7 @@ async function energy(event: Event) {
                 <button
                   class="check"
                   type="button"
-                  :disabled="hasCompletedTaskAncestor(tasksById, task.id)"
+                  :disabled="!readProgress(task).canChange"
                   :aria-label="`恢复任务：${task.title}`"
                   :aria-pressed="true"
                   :data-stage-task-id="task.id"
@@ -1026,9 +1006,15 @@ async function energy(event: Event) {
                 >
                   <Check :size="17" />
                 </button>
-                <button class="task-name" type="button" @click="edit(task)">
-                  {{ task.title }}
-                </button>
+                <div>
+                  <button class="task-name" type="button" @click="edit(task)">
+                    {{ task.title }}
+                  </button>
+                  <TaskProgressBar
+                    v-if="task.progressEnabled"
+                    :progress="readProgress(task)"
+                  />
+                </div>
               </li>
             </ul>
           </details>
@@ -1115,6 +1101,7 @@ async function energy(event: Event) {
               depth,
               repeat,
               checkbox,
+              progress,
               doneToday,
               doneThisRound,
               overdue,
@@ -1215,6 +1202,10 @@ async function energy(event: Event) {
                     recurrenceLabel(store.recurrences.get(task.id)!.rule)
                   }}</small
                 >
+                <TaskProgressBar
+                  v-if="task.progressEnabled"
+                  :progress="progress"
+                />
               </span>
               <span class="list-task-details">
                 <span
@@ -1234,7 +1225,14 @@ async function energy(event: Event) {
                 >
                 <template v-else-if="store.recurrences.get(task.id)">
                   <small v-if="doneToday">今日已完成</small>
-                  <small v-else-if="doneThisRound">本轮已完成</small>
+                  <small v-else-if="doneThisRound">
+                    本轮已完成
+                    <time
+                      v-if="task.progressEnabled && progress.roundDate"
+                      :datetime="progress.roundDate"
+                      >{{ progress.roundDate }}</time
+                    >
+                  </small>
                   <small v-if="store.isRecurrenceStopped(task.id)"
                     >已停止</small
                   >
@@ -1252,9 +1250,18 @@ async function energy(event: Event) {
                     <time :datetime="repeat.target">{{ repeat.target }}</time>
                   </small>
                   <small v-else-if="repeat">重复已结束</small>
-                  <small v-else-if="!doneToday && !doneThisRound"
-                    >随所属任务</small
-                  >
+                  <small v-else-if="!doneToday && !doneThisRound">
+                    随所属任务
+                    <time
+                      v-if="
+                        task.progressEnabled &&
+                        progress.roundDate &&
+                        progress.roundDate < date
+                      "
+                      :datetime="progress.roundDate"
+                      >{{ progress.roundDate }}</time
+                    >
+                  </small>
                 </template>
                 <small v-else-if="task.status === 'abandoned'">主动放弃</small>
                 <small

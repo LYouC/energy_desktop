@@ -20,15 +20,17 @@ import {
   DropdownMenuItem,
 } from "reka-ui";
 import Button from "./ui/button/Button.vue";
+import TaskProgressBar from "./TaskProgressBar.vue";
 import { useWorkspace } from "@/stores/workspace";
-import { taskProgressForDate } from "../lib/recurrence";
+import { taskStatusLabel } from "../lib/recurrence";
 import { taskGroups, taskGroupRows } from "../lib/taskGroups";
 import { taskAncestorIds } from "../../domain/recurrence";
-import { hasCompletedAncestor } from "../../domain/operations";
 import { statusLabels, type Task, type Arrangement } from "../../domain/model";
+import type { taskProgressReader } from "../../domain/progress";
 const props = defineProps<{
   task?: Task;
   arrangement: Arrangement;
+  readProgress: ReturnType<typeof taskProgressReader>;
   focus?: boolean;
   focusedTaskId?: string | null;
   moveTaskId?: string;
@@ -132,14 +134,10 @@ const title = computed(() => props.task?.title ?? "");
 function arrangementKind(item: Arrangement) {
   return item.recurrence ? "重复" : "";
 }
-function completionLocked(item: Arrangement) {
+function completionLocked(item: Arrangement, task?: Task) {
   return (
-    item.done &&
-    hasCompletedAncestor(
-      store.state,
-      item.taskId,
-      item.recurrence ? item.date : undefined,
-    )
+    !task ||
+    !props.readProgress(task, item.recurrence ? item.date : undefined).canChange
   );
 }
 const kindLabel = computed(() => arrangementKind(props.arrangement));
@@ -208,6 +206,15 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
         <span v-if="kindLabel" class="recurrence-tag">{{ kindLabel }}</span>
       </span>
       <small v-if="showScope">{{ arrangement.scope }}</small>
+      <TaskProgressBar
+        v-if="task?.progressEnabled"
+        :progress="
+          readProgress(
+            task,
+            arrangement.recurrence ? arrangement.date : undefined,
+          )
+        "
+      />
     </span>
   </button>
   <article
@@ -226,7 +233,7 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
       <button
         v-else
         class="check"
-        :disabled="completionLocked(arrangement)"
+        :disabled="completionLocked(arrangement, task)"
         :aria-label="`${arrangement.done ? '恢复' : '完成'}${kindLabel ? '本次安排' : '任务'}`"
         :aria-pressed="arrangement.done"
         :title="
@@ -234,9 +241,7 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
             ? undefined
             : !kindLabel
               ? '同时完成各层未完成的一次性子任务'
-              : hasPendingChildren
-                ? '同时完成今天已安排的子任务'
-                : undefined
+              : '同时完成本轮各层子任务'
         "
         :data-stage-task-id="arrangement.taskId"
         @click="toggleCompletion(arrangement, $event.detail === 0)"
@@ -273,6 +278,15 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
             }}{{ statusLabels[task.status] }}</span
           >
         </div>
+        <TaskProgressBar
+          v-if="task?.progressEnabled"
+          :progress="
+            readProgress(
+              task,
+              arrangement.recurrence ? arrangement.date : undefined,
+            )
+          "
+        />
       </div>
       <button
         class="icon-button"
@@ -320,7 +334,7 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
               v-else
               type="button"
               class="check child-check"
-              :disabled="completionLocked(child.item)"
+              :disabled="completionLocked(child.item, child.item.task)"
               :aria-label="`${child.item.done ? '恢复' : '完成'}子任务${arrangementKind(child.item) ? '本次安排' : ''}：${child.title}`"
               :aria-pressed="child.item.done"
               :data-stage-task-id="child.item.taskId"
@@ -349,6 +363,15 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
               <small v-if="child.item.scope !== child.title">{{
                 child.item.scope
               }}</small>
+              <TaskProgressBar
+                v-if="child.item.task?.progressEnabled"
+                :progress="
+                  readProgress(
+                    child.item.task,
+                    child.item.recurrence ? child.item.date : undefined,
+                  )
+                "
+              />
             </div>
             <small>{{
               child.item.done
@@ -418,13 +441,17 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
               >
                 {{ child.title }}
               </button>
+              <TaskProgressBar
+                v-if="child.task.progressEnabled"
+                :progress="readProgress(child.task)"
+              />
             </div>
             <small>{{
-              taskProgressForDate(
+              taskStatusLabel(
                 child.task,
-                undefined,
                 Boolean(store.recurrences.get(child.taskId)),
-              ).label
+                readProgress(child.task).done,
+              )
             }}</small>
           </template>
         </li>

@@ -29,6 +29,9 @@ try {
         startDate: "",
         expectedDate: now.toLocaleDateString("sv-SE"),
         importance: null,
+        progressEnabled: false,
+        progressWeight: 1,
+        progressStage: 0,
         updatedAt: now.toISOString(),
         version: 0,
       },
@@ -93,6 +96,9 @@ try {
           startDate: "",
           expectedDate: id === "archived" ? date : "",
           importance: null,
+          progressEnabled: false,
+          progressWeight: 1,
+          progressStage: 0,
           updatedAt: now.toISOString(),
           version: 0,
         },
@@ -224,7 +230,10 @@ try {
   await expect(focus).toContainText("写博客");
   await expect(
     focus.getByRole("list", { name: "写博客的子任务" }),
-  ).toContainText("整体完成");
+  ).toContainText("今日待推进");
+  await expect(
+    focus.getByRole("list", { name: "写博客的子任务" }),
+  ).not.toContainText("整体完成");
   await expect(completedSummary).toBeVisible();
   if (!(await completed.getByText("洗衣服", { exact: true }).isVisible()))
     await completedSummary.click();

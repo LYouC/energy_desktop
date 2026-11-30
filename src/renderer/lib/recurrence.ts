@@ -1,7 +1,6 @@
 import {
   statusLabels,
   taskSubtreeIds,
-  type Arrangement,
   type RecurrenceRule,
   type Task,
 } from "../../domain/model";
@@ -34,18 +33,15 @@ export function affectedRecurringTasks(tasks: Task[], ids: string[]) {
   );
 }
 
-export function taskProgressForDate(
+export function taskStatusLabel(
   task: Task,
-  arrangement: Arrangement | undefined,
   repeats: boolean,
+  done: boolean,
+  arrangedToday = false,
 ) {
-  if (arrangement && (arrangement.recurrence || repeats))
-    return {
-      done: arrangement.done,
-      label: arrangement.done ? "今日已完成" : "今日待推进",
-    };
-  if (repeats) return { done: false, label: "今天未安排" };
-  if (arrangement && task.status !== "done")
-    return { done: false, label: "今日待推进" };
-  return { done: task.status === "done", label: statusLabels[task.status] };
+  if (repeats) {
+    if (arrangedToday) return done ? "今日已完成" : "今日待推进";
+    return done ? "本轮已完成" : "今天未安排";
+  }
+  return arrangedToday && !done ? "今日待推进" : statusLabels[task.status];
 }

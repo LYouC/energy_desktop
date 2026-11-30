@@ -3,6 +3,7 @@ import {
   arrangementSchema,
   taskPatchSchema,
   stateSchema,
+  taskDescendantIds,
   taskSubtreeIds,
   type State,
   type Task,
@@ -10,6 +11,7 @@ import {
   type Change,
   type Proposal,
   type Arrangement,
+  type ProgressStage,
   newTask,
   newSession,
   localDate,
@@ -20,10 +22,13 @@ import {
   findOccurrence,
   latestRecurrenceDate,
   nextRecurrenceDate,
+  occurrenceStages,
   recurrenceProgress,
+  setOccurrenceStage,
   synchronizeRecurrence,
   taskAncestorIds,
 } from "./recurrence";
+import { taskProgressReader } from "./progress";
 import { z } from "zod";
 
 function findTask(state: State, id: string) {
@@ -76,37 +81,29 @@ export function completedUnscheduledTasksDue(state: State, date: string) {
   );
 }
 
-export function hasCompletedTaskAncestor(
-  tasks: ReadonlyMap<string, Task>,
-  taskId: string,
-) {
-  return taskAncestorIds(tasks, taskId).some(
-    (id) => tasks.get(id)?.status === "done",
+function hasCompletedOrdinaryAncestor(tasks: Task[], taskId: string) {
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  return taskAncestorIds(byId, taskId).some(
+    (id) => byId.get(id)?.status === "done",
   );
 }
 
-export function hasCompletedAncestor(
+function setOrdinarySubtreeDone(
   state: State,
   taskId: string,
-  date?: string,
+  done: boolean,
+  now: string,
 ) {
-  const tasks = new Map(state.tasks.map((task) => [task.id, task]));
-  if (!date) return hasCompletedTaskAncestor(tasks, taskId);
-  return taskAncestorIds(tasks, taskId).some(
-    (id) =>
-      findOccurrence(state, id, date)?.done ||
-      (state.repeatSchedules.some((entry) => entry.taskId === id) &&
-        state.repeatCompletions.some(
-          (entry) => entry.taskId === id && entry.date === date,
-        )),
-  );
-}
-
-function completeOrdinarySubtree(state: State, taskId: string, now: string) {
   const ids = taskSubtreeIds(state.tasks, [taskId]);
+  const status = done ? "done" : "todo";
   for (const member of state.tasks) {
-    if (!ids.has(member.id) || member.status === "done") continue;
-    member.status = "done";
+    if (
+      !ids.has(member.id) ||
+      (member.status === status && !member.progressStage)
+    )
+      continue;
+    member.status = status;
+    member.progressStage = 0;
     member.version++;
     member.updatedAt = now;
   }
@@ -117,13 +114,12 @@ function setTaskDone(state: State, taskId: string, done: boolean, now: string) {
   const recurrences = effectiveRecurrences(state.tasks);
   if (recurrences.get(taskId)) throw new Error("请完成或撤销当前轮次。");
   if (task.status === "abandoned") throw new Error("请先恢复已放弃的任务。");
-  if (done) return completeOrdinarySubtree(state, taskId, now);
-  if (task.status !== "done") return;
-  if (hasCompletedAncestor(state, taskId))
-    throw new Error("请先恢复已完成的上级任务。");
-  task.status = "todo";
-  task.version++;
-  task.updatedAt = now;
+  if (!done) {
+    if (task.status !== "done") return;
+    if (hasCompletedOrdinaryAncestor(state.tasks, taskId))
+      throw new Error("请先恢复已完成的上级任务。");
+  }
+  setOrdinarySubtreeDone(state, taskId, done, now);
 }
 function checkRelations(tasks: Task[]) {
   for (const task of tasks) {
@@ -207,35 +203,23 @@ function removeArrangement(state: State, taskId: string, date: string) {
   state.arrangements.splice(index, 1);
   findTask(state, taskId).version++;
 }
-export function pendingOccurrenceDescendants(
-  state: State,
-  taskId: string,
-  date: string,
-) {
-  const tasks = new Map(state.tasks.map((task) => [task.id, task]));
-  const recurrences = effectiveRecurrences(state.tasks);
-  const sourceId = recurrences.get(taskId)?.sourceId;
-  return state.arrangements.filter(
-    (item) =>
-      item.date === date &&
-      !item.done &&
-      item.recurrence &&
-      recurrences.get(item.taskId)?.sourceId === sourceId &&
-      taskAncestorIds(tasks, item.taskId).includes(taskId),
-  );
-}
-
 function setOccurrenceDone(
   state: State,
   taskId: string,
   date: string,
   done: boolean,
   today: string,
-  descendantIds?: readonly string[],
 ) {
   const task = findTask(state, taskId);
   if (date > today) throw new Error("这一轮还没到应做日期。");
   const item = date === today ? findOccurrence(state, taskId, date) : undefined;
+  const repeat = effectiveRecurrences(state.tasks).get(taskId);
+  if (!repeat || (!task.recurrence && !item))
+    throw new Error("这次重复任务已变化，只能记录今天已安排的重复子任务。");
+
+  const rootId = repeat.sourceId;
+  const stages = occurrenceStages(state, rootId, date);
+  if ((stages.get(taskId) === 4) === done) return;
   if (task.recurrence) {
     const schedule = state.repeatSchedules.find(
       (entry) => entry.taskId === taskId,
@@ -249,8 +233,6 @@ function setOccurrenceDone(
       completions,
       today,
     );
-    const completed = completions.find((entry) => entry.date === date);
-    if (done ? Boolean(completed) : !completed) return;
     if (done && !(progress.canComplete && progress.target === date))
       throw new Error("当前无法完成这一轮，请核对日期。");
     if (!done && progress.undo !== date && !item?.done)
@@ -259,25 +241,54 @@ function setOccurrenceDone(
       state.repeatCompletions.push({ taskId, date, completedOn: today });
     else
       state.repeatCompletions = state.repeatCompletions.filter(
-        (entry) => entry !== completed,
+        (entry) => entry.taskId !== taskId || entry.date !== date,
       );
+    setOccurrenceStage(state, rootId, date, taskId, 0);
     if (!item) task.version++;
-  } else if (!item) {
-    throw new Error("这次重复任务已变化，只能记录今天已安排的重复子任务。");
-  } else if (!done && item.done && hasCompletedAncestor(state, taskId, date)) {
-    throw new Error("请先撤销已完成的上级任务的本轮完成。");
+  } else {
+    if (!done) {
+      const tasks = new Map(state.tasks.map((member) => [member.id, member]));
+      if (taskAncestorIds(tasks, taskId).some((id) => stages.get(id) === 4))
+        throw new Error("请先撤销已完成的上级任务的本轮完成。");
+    }
+    setOccurrenceStage(state, rootId, date, taskId, done ? 4 : 0);
   }
-  if (!item) return;
-  const descendants = done
-    ? pendingOccurrenceDescendants(state, taskId, date).filter(
-        (item) => !descendantIds || descendantIds.includes(item.taskId),
-      )
-    : [];
-  for (const occurrence of [item, ...descendants]) {
-    if (occurrence.done === done) continue;
-    occurrence.done = done;
-    advanceArrangementVersion(state, occurrence);
+  for (const id of taskDescendantIds(state.tasks, taskId))
+    setOccurrenceStage(state, rootId, date, id, done ? 4 : 0);
+  synchronizeRecurrence(state, today);
+}
+
+function setTaskProgress(
+  state: State,
+  task: Task,
+  stage: ProgressStage,
+  due: string | undefined,
+  today: string,
+  now: string,
+) {
+  if (
+    !task.progressEnabled ||
+    state.tasks.some(({ parentId }) => parentId === task.id)
+  )
+    throw new Error("只有启用了进度条且没有子任务的任务可以手动选择档位。");
+  const repeat = effectiveRecurrences(state.tasks).get(task.id);
+  if (!repeat) {
+    if (due) throw new Error("任务已变化，请重新打开详情。");
+    if (task.status === "abandoned") throw new Error("请先恢复已放弃的任务。");
+    if (stage === 4 || task.status === "done")
+      setTaskDone(state, task.id, stage === 4, now);
+    if (stage !== 4) task.progressStage = stage;
+    return;
   }
+  if (!due) throw new Error("请选择要记录进度的应做日期。");
+  const progress = taskProgressReader(state, today)(task, due);
+  if (!progress.canChange)
+    throw new Error("当前无法调整这一轮的进度，请核对日期和上级完成状态。");
+  if (stage === progress.stage) return;
+  if (stage === 4 || progress.done)
+    setOccurrenceDone(state, task.id, due, stage === 4, today);
+  if (stage < 4)
+    setOccurrenceStage(state, repeat.sourceId, due, task.id, stage);
 }
 function activeOccurrence(
   state: State,
@@ -413,6 +424,7 @@ function saveTask(state: State, input: Task, date: string, now: string) {
     throw new Error("任务已更新，请重新打开详情。");
   const task = {
     ...input,
+    progressStage: old?.progressStage ?? 0,
     version: (old?.version ?? 0) + 1,
     updatedAt: now,
   };
@@ -454,7 +466,7 @@ function saveTask(state: State, input: Task, date: string, now: string) {
   checkRelations(state.tasks);
   const recurrences = effectiveRecurrences(state.tasks);
   if (!recurrences.get(task.id)) {
-    if (hasCompletedAncestor(state, task.id)) {
+    if (hasCompletedOrdinaryAncestor(state.tasks, task.id)) {
       if (
         old &&
         old.parentId === task.parentId &&
@@ -464,7 +476,13 @@ function saveTask(state: State, input: Task, date: string, now: string) {
         throw new Error("请先恢复已完成的上级任务。");
       task.status = "done";
     }
-    if (task.status === "done") completeOrdinarySubtree(state, task.id, now);
+    if (task.status === "done")
+      setOrdinarySubtreeDone(state, task.id, true, now);
+    else if (old?.status === "done" && !previousRecurrences?.get(task.id)) {
+      const status = task.status;
+      setOrdinarySubtreeDone(state, task.id, false, now);
+      task.status = status;
+    }
   }
 
   if (previousRecurrences) {
@@ -482,6 +500,7 @@ function saveTask(state: State, input: Task, date: string, now: string) {
         previous.sourceId !== current?.sourceId
       )
         leftSource.add(member.id);
+      if (previous?.sourceId !== current?.sourceId) member.progressStage = 0;
       if (member === task) continue;
       if (
         (current && moved?.has(member.id)) ||
@@ -490,20 +509,36 @@ function saveTask(state: State, input: Task, date: string, now: string) {
         member.version++;
     }
     if (leftSource.size) {
-      for (const item of state.arrangements) {
-        if (!item.recurrence || !item.done || !leftSource.has(item.taskId))
-          continue;
-        item.done = false;
-        item.recurrence.version++;
-      }
+      state.repeatTaskProgress = state.repeatTaskProgress.filter(
+        (entry) => !leftSource.has(entry.taskId),
+      );
+    }
+    if (old?.parentId !== task.parentId) {
+      for (const parentId of [old?.parentId, task.parentId])
+        if (parentId) clearManualProgress(state, parentId, now);
     }
     synchronizeRecurrence(state, date);
   }
 }
-function deleteTask(state: State, id: string) {
-  findTask(state, id);
+function clearManualProgress(state: State, taskId: string, now: string) {
+  const task = findTask(state, taskId);
+  if (task.progressStage) {
+    task.progressStage = 0;
+    task.version++;
+    task.updatedAt = now;
+  }
+  state.repeatTaskProgress = state.repeatTaskProgress.filter(
+    (entry) => entry.taskId !== taskId || entry.stage === 4,
+  );
+}
+function deleteTask(state: State, id: string, now: string) {
+  const { parentId } = findTask(state, id);
+  if (parentId) clearManualProgress(state, parentId, now);
   const ids = taskSubtreeIds(state.tasks, [id]);
   state.tasks = state.tasks.filter((task) => !ids.has(task.id));
+  state.repeatTaskProgress = state.repeatTaskProgress.filter(
+    (entry) => !ids.has(entry.taskId) && !ids.has(entry.rootId),
+  );
   state.arrangements = state.arrangements.filter(
     (item) => !ids.has(item.taskId),
   );
@@ -607,20 +642,16 @@ function checkRecurringTarget(state: State, change: Change, today: string) {
     throw new Error("这次重复任务已变化，请重新核对当天安排。");
 }
 
-function checkCompletionScope(state: State, change: Change, today: string) {
-  if (
-    change.type !== "setOccurrenceDone" ||
-    !change.done ||
-    change.date !== today
-  )
-    return;
-  const pending = pendingOccurrenceDescendants(state, change.taskId, today);
+function checkCompletionScope(state: State, change: Change) {
+  if (change.type !== "setOccurrenceDone" && change.type !== "update") return;
+  if (change.type === "update" && !change.descendantIds) return;
+  const descendants = taskDescendantIds(state.tasks, change.taskId);
   const confirmed = new Set(change.descendantIds);
   if (
-    pending.length !== confirmed.size ||
-    pending.some((item) => !confirmed.has(item.taskId))
+    descendants.length !== confirmed.size ||
+    descendants.some((id) => !confirmed.has(id))
   )
-    throw new Error("子任务的今日完成范围已变化，请重新核对。");
+    throw new Error("子任务的完成范围已变化，请重新核对。");
 }
 
 function applyRecurringChange(
@@ -654,30 +685,22 @@ function applyRecurringChange(
     const task = findTask(state, change.taskId);
     if (!effectiveRecurrences(state.tasks).get(task.id))
       throw new Error("请选择重复任务。");
-    const descendants = taskSubtreeIds(state.tasks, [task.id]);
-    descendants.delete(task.id);
+    const descendants = taskDescendantIds(state.tasks, task.id);
     const expected = new Set(change.descendantIds);
     if (
       !change.descendantIds ||
-      descendants.size !== expected.size ||
-      ![...descendants].every((id) => expected.has(id))
+      descendants.length !== expected.size ||
+      !descendants.every((id) => expected.has(id))
     )
       throw new Error("子任务范围已变化，请重新核对删除范围。");
-    deleteTask(state, task.id);
+    deleteTask(state, task.id, now);
     return;
   }
   const { taskId, date } = change;
   switch (change.type) {
     case "setOccurrenceDone":
       if (change.done === undefined) throw new Error("本次完成状态缺失。");
-      setOccurrenceDone(
-        state,
-        taskId,
-        date,
-        change.done,
-        today,
-        change.descendantIds ?? [],
-      );
+      setOccurrenceDone(state, taskId, date, change.done, today);
       break;
     case "skipOccurrence":
       skipOccurrence(state, taskId, date, today);
@@ -703,7 +726,7 @@ function addProposal(
     if (card.status !== "pending") throw new Error("新调整卡必须待接受。");
     for (const change of card.changes) {
       checkChangeVersion(state, change);
-      checkCompletionScope(state, change, date);
+      checkCompletionScope(state, change);
       if (preview && isRecurringChange(change)) {
         checkRecurringTarget(state, change, date);
         applyRecurringChange(structuredClone(state), change, date, now);
@@ -724,10 +747,21 @@ export function applyCommand(
   switch (command.type) {
     case "saveTask": {
       saveTask(state, command.task, date, now);
+      if (command.progress) {
+        const { stage, date: due } = command.progress;
+        setTaskProgress(
+          state,
+          findTask(state, command.task.id),
+          stage,
+          due,
+          date,
+          now,
+        );
+      }
       break;
     }
     case "deleteTask":
-      deleteTask(state, command.id);
+      deleteTask(state, command.id, now);
       break;
     case "stopRecurrence":
     case "resumeRecurrence":
@@ -900,7 +934,6 @@ export function applyCommand(
       for (const change of changes) {
         if (!change.fromDate && change.type !== "unschedule")
           checkChangeVersion(state, change);
-        checkCompletionScope(state, change, date);
         if (isRecurringChange(change))
           checkRecurringTarget(state, change, date);
         if (
@@ -918,12 +951,20 @@ export function applyCommand(
           throw new Error("原安排所属任务已变化，这张调整卡需要重新分析。");
         }
       }
+      const originalRecurrences = effectiveRecurrences(state.tasks);
       for (const change of changes) {
+        checkCompletionScope(state, change);
+        const recurrences = effectiveRecurrences(state.tasks);
+        if (
+          isOccurrenceChange(change) &&
+          recurrences.get(change.taskId)?.sourceId !==
+            originalRecurrences.get(change.taskId)?.sourceId
+        )
+          throw new Error("重复轮次所属任务已变化，请重新核对。");
         if (isRecurringChange(change)) {
           applyRecurringChange(state, change, date, now);
           continue;
         }
-        const recurrences = effectiveRecurrences(state.tasks);
         if (
           (change.type !== "update" &&
             change.type !== "split" &&

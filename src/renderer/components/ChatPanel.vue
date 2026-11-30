@@ -311,13 +311,15 @@ function newSession() {
   switchSession(crypto.randomUUID());
 }
 function cardSummaries(card: AdjustmentCard) {
-  const patch = card.changes.find((change) => change.type === "update")?.patch;
+  const update = card.changes.find((change) => change.type === "update");
+  const completion = update && completionDetails(update);
   const summaries = card.changes
     .filter((change) => change.type !== "update")
     .map(changeSummary);
   return [
     ...summaries,
-    ...fieldSummaries(patch ?? {}, card.previousExpectedDate),
+    ...fieldSummaries(update?.patch ?? {}, card.previousExpectedDate),
+    ...(completion ? [completion] : []),
   ];
 }
 function changeSummary(change: Change) {
@@ -335,8 +337,10 @@ function changeSummary(change: Change) {
       return "移除今天未完成的一轮，保留完成记录。";
     case "resumeRecurrence":
       return "按现有规则继续，停止期间不补排。";
-    case "setOccurrenceDone":
-      return `${change.date} · ${change.done ? "完成这次" : "恢复为未完成"}${completionDetails(change)}`;
+    case "setOccurrenceDone": {
+      const completion = completionDetails(change);
+      return `${change.date} · ${change.done ? "完成这次" : "恢复为未完成"}${completion ? `，${completion}` : ""}`;
+    }
     case "skipOccurrence":
       return `${change.date} · 移出当天安排`;
     case "restoreOccurrence":
@@ -397,7 +401,14 @@ function fieldSummaries(
 }
 function completionDetails(change: Change) {
   const count = change.descendantIds?.length ?? 0;
-  return change.done && count ? `，同时完成 ${count} 项已安排的子任务` : "";
+  if (!count) return "";
+  const done =
+    change.type === "setOccurrenceDone"
+      ? change.done
+      : change.patch?.status === "done";
+  return done
+    ? `同时完成 ${count} 项子任务`
+    : `同时重置 ${count} 项子任务的完成状态和进度`;
 }
 async function refreshConfig() {
   try {

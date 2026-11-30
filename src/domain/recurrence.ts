@@ -1,4 +1,10 @@
-import type { Arrangement, RecurrenceRule, State, Task } from "./model";
+import type {
+  Arrangement,
+  ProgressStage,
+  RecurrenceRule,
+  State,
+  Task,
+} from "./model";
 
 export function taskAncestorIds(tasks: ReadonlyMap<string, Task>, id: string) {
   const ancestors: string[] = [];
@@ -91,6 +97,40 @@ export function nextRecurrenceDate(
 
 export type RepeatSchedule = State["repeatSchedules"][number];
 type RepeatCompletion = State["repeatCompletions"][number];
+
+export function occurrenceStages(state: State, rootId: string, date: string) {
+  const stages = new Map<string, ProgressStage>();
+  for (const entry of state.repeatTaskProgress)
+    if (entry.rootId === rootId && entry.date === date)
+      stages.set(entry.taskId, entry.stage);
+  if (
+    state.repeatCompletions.some(
+      (entry) => entry.taskId === rootId && entry.date === date,
+    )
+  )
+    stages.set(rootId, 4);
+  return stages;
+}
+
+export function setOccurrenceStage(
+  state: State,
+  rootId: string,
+  date: string,
+  taskId: string,
+  stage: ProgressStage,
+) {
+  const index = state.repeatTaskProgress.findIndex(
+    (entry) =>
+      entry.rootId === rootId && entry.date === date && entry.taskId === taskId,
+  );
+  if (stage === 0) {
+    if (index >= 0) state.repeatTaskProgress.splice(index, 1);
+  } else {
+    const entry = { rootId, date, taskId, stage };
+    if (index >= 0) state.repeatTaskProgress[index] = entry;
+    else state.repeatTaskProgress.push(entry);
+  }
+}
 
 export function latestRecurrenceDate(
   rule: RecurrenceRule,
@@ -195,16 +235,55 @@ export function synchronizeRecurrence(state: State, date: string): boolean {
   const skippedIds = new Set(
     currentSkips.map(({ arrangement }) => arrangement.taskId),
   );
-  const completedToday = new Set(
-    state.repeatCompletions
-      .filter((item) => item.date === date && schedules.has(item.taskId))
-      .map((item) => item.taskId),
-  );
   const todayItems = new Map(
     state.arrangements
       .filter((item) => item.date === date)
       .map((item) => [item.taskId, item]),
   );
+  const rounds = new Map(
+    state.tasks.flatMap((task) => {
+      if (!task.recurrence) return [];
+      const due = latestRecurrenceDate(
+        task.recurrence,
+        schedules.get(task.id)!,
+        date,
+      );
+      return due
+        ? [
+            [
+              task.id,
+              { due, stages: occurrenceStages(state, task.id, due) },
+            ] as const,
+          ]
+        : [];
+    }),
+  );
+  for (const [id, repeat] of recurrences) {
+    if (!repeat || id === repeat.sourceId) continue;
+    const round = rounds.get(repeat.sourceId);
+    if (
+      !round ||
+      round.stages.get(id) === 4 ||
+      !taskAncestorIds(tasks, id).some(
+        (ancestor) => round.stages.get(ancestor) === 4,
+      )
+    )
+      continue;
+    setOccurrenceStage(state, repeat.sourceId, round.due, id, 4);
+    round.stages.set(id, 4);
+    changed = true;
+  }
+  for (const { arrangement } of currentSkips) {
+    const root = recurrences.get(arrangement.taskId)?.sourceId;
+    const round = root ? rounds.get(root) : undefined;
+    const done =
+      round?.due === date && round.stages.get(arrangement.taskId) === 4;
+    if (arrangement.done !== done) {
+      arrangement.done = done;
+      arrangement.recurrence!.version++;
+      changed = true;
+    }
+  }
   const visible = new Map<string, string>();
   for (const [id, repeat] of recurrences) {
     if (!repeat) continue;
@@ -216,8 +295,8 @@ export function synchronizeRecurrence(state: State, date: string): boolean {
       nextRecurrenceDate(repeat.rule, date) !== date ||
       (schedule.stoppedOn &&
         (schedule.stoppedOn !== date ||
-          !completedToday.has(repeat.sourceId) ||
-          (id !== repeat.sourceId && !todayItems.get(id)?.done)))
+          rounds.get(repeat.sourceId)?.stages.get(repeat.sourceId) !== 4 ||
+          (id !== repeat.sourceId && !todayItems.has(id))))
     )
       continue;
     visible.set(id, repeat.sourceId);
@@ -232,22 +311,10 @@ export function synchronizeRecurrence(state: State, date: string): boolean {
     state.arrangements = retained;
     changed = true;
   }
-  const completed = new Set(completedToday);
-  for (const [id, sourceId] of visible) {
-    if (
-      id !== sourceId &&
-      todayItems.get(id)?.recurrence &&
-      todayItems.get(id)?.done
-    )
-      completed.add(id);
-  }
   for (const [id, sourceId] of visible) {
     const task = tasks.get(id)!;
     const existing = todayItems.get(id);
-    const done =
-      completed.has(id) ||
-      (id !== sourceId &&
-        taskAncestorIds(tasks, id).some((ancestor) => completed.has(ancestor)));
+    const done = rounds.get(sourceId)?.stages.get(id) === 4;
     if (!existing?.recurrence) {
       const values = {
         scope: task.title,

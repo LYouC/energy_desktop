@@ -47,6 +47,19 @@ export const recurrenceRuleSchema = z.discriminatedUnion("type", [
     .refine(({ start, end }) => start <= end, "重复结束日期不能早于开始日期。"),
 ]);
 export type RecurrenceRule = z.infer<typeof recurrenceRuleSchema>;
+export const progressStages = [
+  "还未开始",
+  "完成一小部分",
+  "完成一半",
+  "完成大半",
+  "完成",
+] as const;
+const progressStageSchema = z.literal([0, 1, 2, 3, 4]);
+export type ProgressStage = z.infer<typeof progressStageSchema>;
+const progressSelectionSchema = z.strictObject({
+  stage: progressStageSchema,
+  date: recurrenceDate.optional(),
+});
 export const taskSchema = z.object({
   id: z.string(),
   version: z.number().int(),
@@ -64,6 +77,9 @@ export const taskSchema = z.object({
     .describe("该任务自身的预计完成日期，YYYY-MM-DD，未知用空字符串。"),
   status: z.enum(["todo", "doing", "waiting", "done", "abandoned"]),
   importance: taskImportanceSchema,
+  progressEnabled: z.boolean(),
+  progressWeight: z.number().positive(),
+  progressStage: z.literal([0, 1, 2, 3]),
   recurrence: recurrenceRuleSchema.optional(),
   parentId: z.string().nullable(),
   updatedAt: z.string(),
@@ -86,6 +102,11 @@ export function taskSubtreeIds(
   }
   return ids;
 }
+export function taskDescendantIds(tasks: readonly Task[], taskId: string) {
+  const ids = taskSubtreeIds(tasks, [taskId]);
+  ids.delete(taskId);
+  return [...ids];
+}
 // 重要性和重复规则分别处理，避免由通用属性修改隐式变更。
 export const taskPatchSchema = taskSchema
   .omit({
@@ -94,6 +115,9 @@ export const taskPatchSchema = taskSchema
     updatedAt: true,
     importance: true,
     recurrence: true,
+    progressEnabled: true,
+    progressWeight: true,
+    progressStage: true,
   })
   .partial();
 // 拆分只固定所属父任务，其余属性与普通任务一致，简单子任务仅需名称。
@@ -221,6 +245,14 @@ export const stateSchema = z.object({
       completedOn: recurrenceDate,
     }),
   ),
+  repeatTaskProgress: z.array(
+    z.object({
+      rootId: z.string(),
+      date: recurrenceDate,
+      taskId: z.string(),
+      stage: z.literal([1, 2, 3, 4]),
+    }),
+  ),
   skippedOccurrences: z.array(
     z.object({
       arrangement: arrangementSchema,
@@ -264,6 +296,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("saveTask"),
     task: taskSchema,
+    progress: progressSelectionSchema.optional(),
   }),
   z.object({ type: z.literal("deleteTask"), id: z.string() }),
   z.object({
@@ -372,6 +405,9 @@ export function newTask(parentId: string | null = null): Task {
     expectedDate: "",
     status: "todo",
     importance: null,
+    progressEnabled: false,
+    progressWeight: 1,
+    progressStage: 0,
     parentId,
     updatedAt: new Date().toISOString(),
   };
@@ -394,6 +430,7 @@ export function emptyState(): State {
     arrangements: [],
     repeatSchedules: [],
     repeatCompletions: [],
+    repeatTaskProgress: [],
     skippedOccurrences: [],
     proposals: [],
     sessions: [session],

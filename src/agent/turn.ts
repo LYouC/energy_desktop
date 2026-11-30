@@ -5,7 +5,7 @@ import {
   taskSchema,
   taskPatchSchema,
   recurrenceRuleSchema,
-  taskSubtreeIds,
+  taskDescendantIds,
   childTaskSchema,
   agentMemorySchema,
   type State,
@@ -14,11 +14,7 @@ import {
   type Command,
   type Task,
 } from "../domain/model";
-import {
-  applyCommand,
-  checkRecurringTaskPatch,
-  pendingOccurrenceDescendants,
-} from "../domain/operations";
+import { applyCommand, checkRecurringTaskPatch } from "../domain/operations";
 import {
   effectiveRecurrences,
   findOccurrence,
@@ -238,6 +234,10 @@ function buildAdjustmentChanges(
       date: "",
       scope: "",
       patch: changedPatch,
+      ...(changedPatch.status &&
+      (changedPatch.status === "done" || task.status === "done")
+        ? { descendantIds: taskDescendantIds(state.tasks, task.id) }
+        : {}),
     });
 
   const arrangements = new Map(
@@ -418,21 +418,18 @@ export function applyAgentTurn(
           )
         : undefined;
     let descendantIds: string[] | undefined;
-    if (action.type === "deleteRecurringTask") {
-      const descendants = taskSubtreeIds(state.tasks, [source.id]);
-      descendants.delete(source.id);
-      descendantIds = [...descendants];
-      if (descendantIds.length && !action.includeChildren)
+    if (
+      action.type === "deleteRecurringTask" ||
+      action.type === "setOccurrenceDone"
+    ) {
+      descendantIds = taskDescendantIds(state.tasks, source.id);
+      if (
+        action.type === "deleteRecurringTask" &&
+        descendantIds.length &&
+        !action.includeChildren
+      )
         throw new Error("删除也会删除其子任务，请核实删除范围。");
     }
-    if (
-      action.type === "setOccurrenceDone" &&
-      action.done &&
-      action.date === date
-    )
-      descendantIds = pendingOccurrenceDescendants(state, source.id, date).map(
-        (item) => item.taskId,
-      );
     const label =
       recurringChangeLabels[action.type] ??
       (action.type === "split" ? "拆分" : "调整");

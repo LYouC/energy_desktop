@@ -429,9 +429,7 @@ try {
   await parentCard
     .getByRole("button", { name: "恢复本次安排", exact: true })
     .click();
-  await childList
-    .getByRole("button", { name: "恢复子任务本次安排：检查行动项" })
-    .click();
+  await expect(restoreChild).toHaveCount(0);
   await expect(childCheck).toBeVisible();
   await page.getByRole("button", { name: /所有任务/ }).click();
   await expect(listChildCheck).not.toBeChecked();
@@ -751,6 +749,12 @@ try {
     .getByRole("button", { name: "恢复重复", exact: true })
     .click();
   await expect(practiceCheck).toHaveAttribute("aria-checked", "false");
+  await practiceRow.locator(".task-list-row").click();
+  await cycleDetails.getByLabel("启用进度条").check();
+  await cycleDetails
+    .getByRole("button", { name: "保存任务", exact: true })
+    .click();
+  await expect(cycleDetails).toBeHidden();
   await practiceCheck.click();
   await expect(practiceCheck).toHaveAttribute("aria-checked", "true");
   await showDate("2027-01-12");
@@ -758,6 +762,9 @@ try {
   await page.getByLabel("按完成状态筛选").selectOption("done");
   await expect(practiceCheck).toHaveAttribute("aria-checked", "true");
   await expect(practiceRow).toContainText("本轮已完成");
+  await expect(
+    practiceRow.locator('time[datetime="2027-01-11"]'),
+  ).toBeVisible();
   await expect(practiceRow).toContainText("下次 2027-01-14");
   await expect(
     practiceRow.getByRole("button", { name: /提前完成/ }),
@@ -766,9 +773,146 @@ try {
   await page.getByRole("button", { name: /所有任务/ }).click();
   await expect(practiceCheck).toHaveAttribute("aria-checked", "false");
 
+  const progressEditor = page.getByRole("dialog");
+  const saveDetail = async () => {
+    await progressEditor
+      .getByRole("button", { name: "保存任务", exact: true })
+      .click();
+    await expect(progressEditor).toBeHidden();
+  };
+  const progressRow = (title) =>
+    page.locator(".task-list-row").filter({ hasText: title });
+  await page.getByRole("button", { name: "添加任务", exact: true }).click();
+  await progressEditor.getByLabel("任务名称").fill("进度手动验证");
+  await expect(progressEditor.getByLabel("启用进度条")).not.toBeChecked();
+  await progressEditor.getByLabel("启用进度条").check();
+  await progressEditor.getByLabel("进度档位").selectOption("3");
+  await progressEditor.getByLabel("任务状态").selectOption("waiting");
+  await saveDetail();
+  const manual = progressRow("进度手动验证");
+  await expect(manual.getByRole("progressbar")).toHaveAttribute("value", "75");
+  await expect(manual).toContainText("暂停 / 等待");
+  await manual.click();
+  await progressEditor.getByLabel("进度档位").selectOption("4");
+  await saveDetail();
+  const manualCheck = page.getByRole("checkbox", {
+    name: "进度手动验证的整体完成状态",
+  });
+  await expect(manualCheck).toBeChecked();
+  await manual.click();
+  await progressEditor.getByLabel("进度档位").selectOption("3");
+  await saveDetail();
+  await expect(manualCheck).not.toBeChecked();
+  await expect(manual.getByRole("progressbar")).toHaveAttribute("value", "75");
+  await page.getByRole("button", { name: "安排到今天：进度手动验证" }).click();
+
+  await page.getByRole("button", { name: "添加任务", exact: true }).click();
+  await progressEditor.getByLabel("任务名称").fill("进度轮次验证");
+  await progressEditor.getByLabel("启用进度条").check();
+  await progressEditor
+    .getByRole("combobox", { name: "重复", exact: true })
+    .selectOption("daily");
+  await saveDetail();
+  const parentProgress = progressRow("进度轮次验证");
+  for (const [title, weight] of [
+    ["进度子项甲", "1"],
+    ["进度子项乙", "1"],
+    ["进度子项丙", "2"],
+  ]) {
+    await parentProgress.click();
+    await progressEditor
+      .getByRole("button", { name: "添加子任务", exact: true })
+      .click();
+    await progressEditor.getByLabel("任务名称").fill(title);
+    await progressEditor.getByLabel("进度权重").fill(weight);
+    await saveDetail();
+  }
+  await expect(progressRow("进度子项丙").getByRole("progressbar")).toHaveCount(
+    0,
+  );
+  await page
+    .getByRole("checkbox", { name: "进度子项丙的本轮完成状态" })
+    .click();
+  await expect(parentProgress.getByRole("progressbar")).toHaveAttribute(
+    "value",
+    "49.5",
+  );
+  await page.getByRole("button", { name: /^今日安排/ }).click();
+  const recurringProgressCard = page
+    .locator("article")
+    .filter({ hasText: "进度轮次验证" });
+  await expect(recurringProgressCard.getByRole("progressbar")).toHaveAttribute(
+    "value",
+    "49.5",
+  );
+  await expect(
+    page
+      .locator("article")
+      .filter({ hasText: "进度手动验证" })
+      .getByRole("progressbar"),
+  ).toHaveAttribute("value", "75");
+  await page.getByRole("button", { name: /^所有任务/ }).click();
+  for (const title of ["进度子项甲", "进度子项乙"])
+    await page
+      .getByRole("checkbox", { name: `${title}的本轮完成状态` })
+      .click();
+  await expect(parentProgress.getByRole("progressbar")).toHaveAttribute(
+    "value",
+    "99",
+  );
+  await expect(parentProgress).toContainText(
+    "子任务已全部完成，待确认整体完成",
+  );
+  await parentProgress.click();
+  await progressEditor
+    .getByRole("button", { name: "完成本轮", exact: true })
+    .click();
+  await expect(progressEditor.getByRole("progressbar")).toHaveAttribute(
+    "value",
+    "100",
+  );
+  await progressEditor
+    .getByRole("button", { name: "撤销本轮完成", exact: true })
+    .click();
+  await expect(progressEditor.getByRole("progressbar")).toHaveAttribute(
+    "value",
+    "0",
+  );
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("checkbox", { name: "进度子项丙的本轮完成状态" }),
+  ).not.toBeChecked();
+
+  await parentProgress.click();
+  await progressEditor
+    .getByRole("combobox", { name: "重复", exact: true })
+    .selectOption("weekly");
+  await progressEditor
+    .getByRole("checkbox", { name: "周四", exact: true })
+    .check();
+  await saveDetail();
+  await progressRow("进度子项丙").click();
+  await progressEditor.getByLabel("启用进度条").check();
+  await progressEditor.getByLabel("进度档位").selectOption("3");
+  await saveDetail();
+  await showDate("2027-01-15");
+  await page.getByRole("button", { name: /^所有任务/ }).click();
+  await page.getByRole("textbox", { name: "搜索任务" }).fill("进度子项丙");
+  const overdueChild = progressRow("进度子项丙");
+  await expect(overdueChild.getByRole("progressbar")).toHaveAttribute(
+    "value",
+    "75",
+  );
+  await expect(
+    overdueChild.locator('time[datetime="2027-01-14"]'),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: "进度子项丙的本轮完成状态" }),
+  ).toHaveCount(0);
+
   expect(errors).toEqual([]);
   console.log(
-    "PASS: recurring cycles, history, restart, transient undo and Agent proposal acceptance",
+    "PASS: recurring cycles, history, restart, transient undo, Agent proposal acceptance and task progress",
   );
 } finally {
   await app?.close();

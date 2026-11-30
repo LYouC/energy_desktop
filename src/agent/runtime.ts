@@ -98,6 +98,7 @@ export function planningSnapshot(state: State) {
     state.skippedOccurrences,
     state.repeatSchedules,
     state.repeatCompletions,
+    state.repeatTaskProgress,
     state.proposals,
     state.energy,
     state.preferences,
@@ -400,9 +401,10 @@ export async function generateAgentTurn(options: {
                         recurrence,
                         children,
                         done,
-                        completionDescendantCount: done
-                          ? descendantIds?.length
-                          : undefined,
+                        completionDescendantCount:
+                          type === "deleteRecurringTask"
+                            ? undefined
+                            : descendantIds?.length,
                       };
                     },
                   ),

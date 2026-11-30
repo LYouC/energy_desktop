@@ -10,7 +10,7 @@ import { applyCommand } from "../domain/operations";
 import { synchronizeRecurrence } from "../domain/recurrence";
 import { applyAgentTurn } from "../agent/turn";
 
-const workspaceVersion = 11;
+const workspaceVersion = 12;
 
 export class WorkspaceDatabase {
   private db: DatabaseSync;

@@ -297,7 +297,7 @@ test("A21 整体完成覆盖各层一次性子任务及后来新增的子任务"
   const restored = applyCommand(completed, { ...complete, done: false }, date);
   assert.deepEqual(
     restored.tasks.map((task) => task.status),
-    ["todo", "done", "done", "todo"],
+    ["todo", "todo", "todo", "todo"],
   );
   assert.deepEqual(restored.arrangements, state.arrangements);
 });
@@ -367,6 +367,9 @@ test("普通任务与子任务共用最小字段，名称以外可以留空", ()
       "status",
       "importance",
       "parentId",
+      "progressEnabled",
+      "progressStage",
+      "progressWeight",
       "updatedAt",
     ].sort(),
   );

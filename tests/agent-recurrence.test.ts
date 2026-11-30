@@ -140,7 +140,7 @@ test("Agent 的直接操作和待接受建议都不能完成未来轮次", () =>
   );
 });
 
-test("编辑任务同步今日内容，父项完成方案复核当天子任务范围", () => {
+test("编辑任务同步今日内容，父项完成方案复核本轮子任务范围", () => {
   const original = withDailyTask();
   const parent = original.tasks[0];
   const updated = turn(original, [
@@ -177,7 +177,7 @@ test("编辑任务同步今日内容，父项完成方案复核当天子任务�
           cardIds: [completion.cards[0].id],
         },
       ]),
-    /子任务的今日完成范围已变化/,
+    /子任务的完成范围已变化/,
   );
   const completed = turn(added, [
     {

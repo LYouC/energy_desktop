@@ -229,8 +229,6 @@ try {
   await parentCheckbox.click();
   await expect(parentCheckbox).not.toBeChecked();
   await expect(childCheckbox).toBeEnabled();
-  await expect(childCheckbox).toBeChecked();
-  await childCheckbox.click();
   await expect(childCheckbox).not.toBeChecked();
   await saveTaskStatus(listChild, "abandoned");
   await expect(childCheckbox).toBeDisabled();

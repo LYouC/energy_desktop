@@ -1,19 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { deletionOrder } from "../src/renderer/composables/taskSelection";
-import type { Task } from "../src/domain/model";
+import { newTask, type Task } from "../src/domain/model";
 
 function task(id: string, parentId: string | null = null): Task {
   return {
+    ...newTask(parentId),
     id,
     version: 1,
     title: id,
-    description: "",
-    startDate: "",
-    expectedDate: "",
-    status: "todo",
-    importance: null,
-    parentId,
     updatedAt: "2026-11-19T00:00:00.000Z",
   };
 }

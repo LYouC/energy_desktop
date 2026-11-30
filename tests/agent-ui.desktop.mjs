@@ -131,6 +131,9 @@ try {
         status: "todo",
         parentId: null,
         importance: null,
+        progressEnabled: false,
+        progressWeight: 1,
+        progressStage: 0,
         updatedAt: now,
       },
     });

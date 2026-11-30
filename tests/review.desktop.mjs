@@ -34,6 +34,9 @@ try {
       expectedDate: "",
       status: "todo",
       importance: null,
+      progressEnabled: false,
+      progressWeight: 1,
+      progressStage: 0,
       updatedAt: new Date().toISOString(),
     });
     const apply = async (command) => {
