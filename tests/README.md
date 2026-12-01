@@ -8,17 +8,24 @@
 | ---------------------------- | ------------------------------------------------------------------- |
 | `npm test`                   | 运行业务、SQLite、Agent 编排、会话和界面规则回归。                  |
 | `npm run test:desktop`       | 构建后运行八组 Electron 回归，使用隔离工作区和本地 Agent 测试传输。 |
-| `npm run test:desktop:today` | 构建后定向验证竖屏今日任务、横版今日安排与重复任务。                |
+| `npm run test:desktop:today` | 构建后定向验证竖屏导航、今日任务与重复任务。                        |
 | `npm run format:check`       | 检查源码和测试格式。                                                |
 
 构建后可直接运行下表中的桌面脚本，例如 `node tests/agent-ui.desktop.mjs`。脚本通过 `XIXU_DATA_DIR` 指定临时工作区，截图及结果写入 Git 忽略的 `test-results/`。
 
+### 定向运行
+
+按 [AGENTS.md](../AGENTS.md#约束) 选择受影响的测试。日常开发使用具体文件或用例，顶部的全量命令包含 Agent 回归。
+
+- 离线测试直接指定文件，例如 `node --import tsx --test tests/agent-tools.test.ts`。用 `--test-name-pattern` 缩小到用例。
+- 桌面测试构建后直接运行对应脚本，例如 `node tests/agent-context.desktop.mjs`。
+- 真实模型仅复验必要场景，使用下文的筛选参数或对应的单项脚本。
+
 ## 竖屏工作台验证
 
-- [竖屏桌面脚本](portrait.desktop.mjs)覆盖默认导航、日期范围与分区流转、详情和列表焦点恢复、移动悬浮球、抽屉高度、设置入口、主题保存以及 320px 窗口布局。
-- [对话桌面脚本](agent-ui.desktop.mjs)在默认竖屏验证抽屉关闭和重开时保留当前会话、输入草稿与生成状态。模型配置、取消与重试、调整卡及历史切换使用本地测试传输验证。
-- 横版专属流程通过 `--landscape` 启动对照窗口验证。两个入口都使用同一套工作区命令。
-- 本轮通过 167 项离线测试、生产构建与八组 Electron 回归。真实模型和打包后的安装程序仍待复验。
+- [竖屏桌面脚本](portrait.desktop.mjs)覆盖默认导航、日期范围与分区流转、详情和列表焦点恢复、移动悬浮球、抽屉高度、设置入口和主题保存。验证 320px 窗口下无横向溢出，以及窗口放宽后工作台仍居中单列显示。
+- [对话桌面脚本](agent-ui.desktop.mjs)验证抽屉关闭和重开时保留当前会话、输入草稿与生成状态。模型配置、取消与重试、调整卡及历史切换使用本地测试传输验证。
+- 本轮通过 167 项离线测试、生产构建、格式检查与八组 Electron 回归。真实模型和打包后的安装程序仍待复验。
 
 ## 工作区与桌面回归
 
@@ -28,7 +35,7 @@
 | 重复任务     | 日期边界、交互、持久化与对话应用见本页 [重复任务验证](#重复任务验证)。                                                                                                                               |
 | 持久化       | [工作区测试](workspace.test.ts)覆盖新建、重开、开发模式重建过期工作区、默认模式保留原库、版本冲突和事务。                                                                                            |
 | Agent 与会话 | [运行测试](agent-runtime.test.ts)、[工具测试](agent-tools.test.ts)、[会话测试](conversations.test.ts)和 [对话桌面脚本](agent-ui.desktop.mjs)覆盖编排、协议错误、流式、取消、重试、幂等、分页和删除。 |
-| 界面与主题   | [配色测试](styles.test.ts)和 [桌面审查脚本](review.desktop.mjs)覆盖系统主题、手动选择与恢复、DOM 对比度、键盘焦点、800px 窄窗口与自绘标题栏。                                                        |
+| 界面与主题   | [配色测试](styles.test.ts)和 [桌面审查脚本](review.desktop.mjs)覆盖系统主题、手动选择与恢复、DOM 对比度、键盘焦点、320px 竖屏详情页。自绘标题栏由 [桌面冒烟脚本](desktop.smoke.mjs) 验证。           |
 
 ## 重复任务验证
 
@@ -55,21 +62,21 @@
 
 本次通过 167 项离线测试、生产构建、七组 Electron 回归和格式检查。三个真实模型回归在改动前后均未返回可应用结果。 [Agent 验证记录](../docs/Agent验证记录.md)
 
-## 今日安排与预计完成验证
+## 今日任务分组验证
 
-- [今日桌面脚本](today.desktop.mjs)覆盖 A19、A21，包括两区完成与恢复、父子任务联动、聚焦和调序。未安排的已完成任务刷新后仍在「今日已完成」。
-- [Agent 领域测试](agent-domain.test.ts)和 [上下文桌面脚本](agent-context.desktop.mjs)覆盖 A20，包括一键优化读取两区、保留草稿、整卡拒绝、整卡接受后创建子任务并按卡片日期安排，以及实发请求调试和会话隔离。
+- [今日桌面脚本](today.desktop.mjs)覆盖 A19、A21，包括「待推进」和「近期任务」的完成与恢复、父子任务联动、聚焦和调序。未安排的已完成任务刷新后仍在「今日已完成」。
+- [Agent 领域测试](agent-domain.test.ts)和 [上下文桌面脚本](agent-context.desktop.mjs)覆盖 A20，包括一键优化读取当天安排和预计今天完成的未安排任务、保留草稿、整卡拒绝、整卡接受后创建子任务并按卡片日期安排，以及实发请求调试和会话隔离。
 - [任务字段测试](task-fields.test.ts)和 [任务字段桌面脚本](task-fields.desktop.mjs)覆盖 A22，包括两处「安排到今天」入口、重复点击、跨日限制、原日期与安排保留、键盘操作和写入冲突。
 
 ## 所有任务筛选验证
 
-[桌面冒烟脚本](desktop.smoke.mjs)验证主导航有两个视图入口，并通过「已完成」筛选查看与删除已完成任务。
+[桌面冒烟脚本](desktop.smoke.mjs)验证底部导航的三个入口，并通过「已完成」筛选查看与删除已完成任务。
 
 [任务字段桌面脚本](task-fields.desktop.mjs)覆盖 A25 的默认状态、子任务先完成、筛选联用、计数、管理选择与窄窗口。[重复任务桌面脚本](recurrence.desktop.mjs)覆盖本轮完成后到下次到期前仍归入已完成，以及子任务移到一次性父任务下时按整体状态筛选。[桌面审查脚本](review.desktop.mjs)验证双主题下筛选控件的键盘焦点与文字对比度。
 
 ## 所有任务勾选验证
 
-[任务字段桌面脚本](task-fields.desktop.mjs)覆盖 A26 的行首完成与恢复、父子联动、禁用状态、键盘焦点、管理多选，以及完成状态同步到「今日安排」时原安排仍保留。一次性任务没有圆点，重复任务的圆点由[重复任务桌面脚本](recurrence.desktop.mjs)验证。
+[任务字段桌面脚本](task-fields.desktop.mjs)覆盖 A26 的行首完成与恢复、父子联动、禁用状态、键盘焦点、管理多选，以及完成状态同步到「今日任务」时原安排仍保留。一次性任务没有圆点，重复任务的圆点由[重复任务桌面脚本](recurrence.desktop.mjs)验证。
 
 ## 所有任务逾期日期验证
 
@@ -81,12 +88,12 @@
 
 ## 真实模型验证
 
-Agent 变更时按涉及的场景运行真实模型用例。以下命令消耗 API 额度。开发使用本地 `.env.agent.local`，脱敏结果写入 `test-results/`。
+真实模型命令消耗 API 额度。开发使用本地 `.env.agent.local`，脱敏结果写入 `test-results/`。
 
-- `npm run test:agent:live` 串行运行六条样例。
-- `npm run test:agent:journey` 运行 S01 七轮对话，末轮同日序列化重读后继续。
-- `npm run test:agent:behavior` 运行为授权、草稿承接、事实纠正、历史查询等设计的场景。设置 `XIXU_BEHAVIOR_FILTER` 可按逗号分隔的子串筛选。PowerShell 示例为 `$env:XIXU_BEHAVIOR_FILTER = 'B09,B12'`。
-- `node tests/agent-real.desktop.mjs` 对已构建的应用执行一轮真实桌面对话，检查 SQLite 保存和重启恢复。
+- 验证某条基础样例时，将 `XIXU_LIVE_FILTER` 设为样例名的子串，再运行 `npm run test:agent:live`。
+- 验证特定行为时，将 `XIXU_BEHAVIOR_FILTER` 设为对应编号或名称子串，再运行 `npm run test:agent:behavior`。多个相关场景以逗号分隔。
+- 验证 S01 跨轮协商和同日重载时，运行 `npm run test:agent:journey`。
+- 验证真实桌面对话的 SQLite 保存和重启恢复时，对已构建的应用运行 `node tests/agent-real.desktop.mjs`。
 
 ## Windows 交付
 

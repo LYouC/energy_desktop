@@ -8,14 +8,12 @@ await mkdir("test-results", { recursive: true });
 const errors = [];
 async function launch() {
   const app = await electron.launch({
-    args: [".", "--landscape"],
+    args: ["."],
     env: { ...process.env, XIXU_DATA_DIR: dataDir },
   });
   const page = await app.firstWindow();
   page.on("pageerror", (error) => errors.push(error.message));
-  await expect(
-    page.getByRole("heading", { name: "今天，留一点余地。" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "今日任务" })).toBeVisible();
   return { app, page };
 }
 let { app, page } = await launch();
@@ -33,38 +31,38 @@ try {
     .getByRole("button", { name: "记下一件事", exact: true })
     .first()
     .click();
-  let dialog = page.getByRole("dialog");
-  await expect(dialog.locator("input[required]")).toHaveCount(1);
-  await expect(dialog.getByText("前置依赖", { exact: true })).toHaveCount(0);
+  let detail = page.locator(".detail-page");
+  await expect(detail.locator("input[required]")).toHaveCount(1);
+  await expect(detail.getByText("前置依赖", { exact: true })).toHaveCount(0);
   await expect(
-    dialog
+    detail
       .getByRole("combobox", { name: "重要性", exact: true })
       .locator("option:checked"),
   ).toHaveText("未设置");
-  await expect(dialog.getByText("真实截止", { exact: true })).toHaveCount(0);
-  await dialog.getByLabel("任务名称").fill("买洗衣液");
-  await dialog.getByRole("button", { name: "保存任务", exact: true }).click();
+  await expect(detail.getByText("真实截止", { exact: true })).toHaveCount(0);
+  await detail.getByLabel("任务名称").fill("买洗衣液");
+  await detail.getByRole("button", { name: "保存任务", exact: true }).click();
   await page.getByRole("button", { name: /所有任务/ }).click();
   await page.locator(".task-list-row").filter({ hasText: "买洗衣液" }).click();
-  await dialog.getByLabel("预计开始日期").fill(parentStart);
-  await dialog.getByLabel("预计完成日期").fill(invalidEnd);
-  await dialog.getByRole("button", { name: "保存任务", exact: true }).click();
-  await expect(dialog.getByRole("alert")).toContainText("不能早于");
-  await dialog.getByLabel("预计完成日期").fill(parentEnd);
-  await dialog
+  await detail.getByLabel("预计开始日期").fill(parentStart);
+  await detail.getByLabel("预计完成日期").fill(invalidEnd);
+  await detail.getByRole("button", { name: "保存任务", exact: true }).click();
+  await expect(detail.getByRole("alert")).toContainText("不能早于");
+  await detail.getByLabel("预计完成日期").fill(parentEnd);
+  await detail
     .getByRole("combobox", { name: "重要性", exact: true })
     .selectOption("high");
-  await dialog
+  await detail
     .getByLabel("说明", { exact: true })
     .fill("购买一瓶\n周五之前必须买到");
-  await dialog.getByRole("button", { name: "添加子任务", exact: true }).click();
-  await expect(dialog.getByLabel("所属任务")).not.toHaveValue("");
-  await dialog.getByLabel("任务名称").fill("选择规格");
-  await dialog.getByLabel("预计开始日期").fill(childStart);
-  await dialog.getByLabel("预计完成日期").fill(childEnd);
-  await dialog.getByLabel("说明", { exact: true }).fill("查看容量和香型");
+  await detail.getByRole("button", { name: "添加子任务", exact: true }).click();
+  await expect(detail.getByLabel("所属任务")).not.toHaveValue("");
+  await detail.getByLabel("任务名称").fill("选择规格");
+  await detail.getByLabel("预计开始日期").fill(childStart);
+  await detail.getByLabel("预计完成日期").fill(childEnd);
+  await detail.getByLabel("说明", { exact: true }).fill("查看容量和香型");
   await page.screenshot({ path: "test-results/task-fields-light.png" });
-  await dialog.getByRole("button", { name: "保存任务", exact: true }).click();
+  await detail.getByRole("button", { name: "保存任务", exact: true }).click();
   let state = await page.evaluate(() => window.desktop.load());
   expect(state.tasks).toHaveLength(2);
   const parent = state.tasks.find((task) => task.title === "买洗衣液");
@@ -107,16 +105,16 @@ try {
   await expect(parentRow).toHaveAttribute("aria-pressed", "false");
   await page.getByRole("button", { name: "完成", exact: true }).click();
   await parentRow.click();
-  await expect(dialog.getByLabel("所属任务").locator("option")).toHaveCount(1);
-  await expect(dialog.getByText("安排一次推进", { exact: true })).toHaveCount(
+  await expect(detail.getByLabel("所属任务").locator("option")).toHaveCount(1);
+  await expect(detail.getByText("安排一次推进", { exact: true })).toHaveCount(
     0,
   );
-  await expect(dialog.getByLabel("推进日期")).toHaveCount(0);
-  await expect(dialog.getByLabel("本次阶段目标")).toHaveCount(0);
+  await expect(detail.getByLabel("推进日期")).toHaveCount(0);
+  await expect(detail.getByLabel("本次阶段目标")).toHaveCount(0);
   await expect(
-    dialog.getByRole("button", { name: "保存并安排", exact: true }),
+    detail.getByRole("button", { name: "保存并安排", exact: true }),
   ).toHaveCount(0);
-  await dialog.getByRole("button", { name: "保存任务", exact: true }).click();
+  await detail.getByRole("button", { name: "保存任务", exact: true }).click();
   state = await page.evaluate(() => window.desktop.load());
   expect(state.tasks.find((task) => task.id === parent.id).startDate).toBe(
     parentStart,
@@ -125,17 +123,17 @@ try {
   expect(state.messages).toHaveLength(0);
   await app.close();
   ({ app, page } = await launch());
+  detail = page.locator(".detail-page");
   await page.getByRole("button", { name: /所有任务/ }).click();
   await expect(
     page.locator(".task-list-row").filter({ hasText: "买洗衣液" }),
   ).toContainText("重要性 · 高");
   await page.locator(".task-list-row").filter({ hasText: "选择规格" }).click();
-  dialog = page.getByRole("dialog");
-  await expect(dialog.getByLabel("预计开始日期")).toHaveValue(childStart);
-  await expect(dialog.getByLabel("说明", { exact: true })).toHaveValue(
+  await expect(detail.getByLabel("预计开始日期")).toHaveValue(childStart);
+  await expect(detail.getByLabel("说明", { exact: true })).toHaveValue(
     "查看容量和香型",
   );
-  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "返回任务列表" }).click();
   const parentCheckbox = page.getByRole("checkbox", {
     name: "买洗衣液的整体完成状态",
   });
@@ -159,8 +157,8 @@ try {
   const listSearch = page.getByLabel("搜索任务");
   async function saveTaskStatus(row, status) {
     await row.click();
-    await dialog.getByLabel("任务状态").selectOption(status);
-    await dialog.getByRole("button", { name: "保存任务", exact: true }).click();
+    await detail.getByLabel("任务状态").selectOption(status);
+    await detail.getByRole("button", { name: "保存任务", exact: true }).click();
   }
   await expect(completionFilter.locator("option")).toHaveText([
     "全部状态",
@@ -207,9 +205,9 @@ try {
   await expect(childCheckbox).toHaveCSS("opacity", "1");
   await expect(listRows.getByTitle("逾期")).toHaveCount(0);
   await listChild.click();
-  await expect(dialog.getByLabel("任务状态")).toHaveValue("done");
-  await expect(dialog.getByLabel("任务状态")).toBeDisabled();
-  await page.keyboard.press("Escape");
+  await expect(detail.getByLabel("任务状态")).toHaveValue("done");
+  await expect(detail.getByLabel("任务状态")).toBeDisabled();
+  await page.getByRole("button", { name: "返回任务列表" }).click();
   await completionFilter.selectOption("done");
   await expect(listCount).toContainText("2 项");
   await expect(page.locator(".task-list-item.is-nested")).toContainText(
@@ -237,9 +235,10 @@ try {
   await expect(page.locator(".list-dot")).toHaveCount(0);
   await saveTaskStatus(listChild, "done");
 
-  await page.getByRole("button", { name: "我的空间 本地保存" }).click();
+  await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.getByLabel("主题").selectOption("dark");
   await page.getByRole("button", { name: "保存设置", exact: true }).click();
+  await page.getByRole("button", { name: "所有任务", exact: true }).click();
   await expect(page.getByLabel("按重要性筛选")).toBeVisible();
   await expect(completionFilter).toBeVisible();
   await expect(page.locator(".task-importance")).toBeVisible();
@@ -249,20 +248,20 @@ try {
   );
   await page.locator(".task-list-row").filter({ hasText: "买洗衣液" }).click();
   await page.screenshot({ path: "test-results/task-fields-dark.png" });
-  await page.setViewportSize({ width: 800, height: 900 });
+  await page.setViewportSize({ width: 320, height: 900 });
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
-    .toBeLessThanOrEqual(800);
+    .toBeLessThanOrEqual(320);
   await page.screenshot({ path: "test-results/task-fields-narrow.png" });
-  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "返回任务列表" }).click();
   await expect(completionFilter).toBeInViewport({ ratio: 1 });
   await page.getByRole("button", { name: "添加任务", exact: true }).click();
   const today = await page.evaluate(() =>
     new Date().toLocaleDateString("sv-SE"),
   );
-  await dialog.getByLabel("任务名称").fill("吃牛奶");
-  await dialog.getByLabel("预计完成日期").fill(today);
-  await dialog.getByRole("button", { name: "保存任务", exact: true }).click();
+  await detail.getByLabel("任务名称").fill("吃牛奶");
+  await detail.getByLabel("预计完成日期").fill(today);
+  await detail.getByRole("button", { name: "保存任务", exact: true }).click();
   const beforePlan = await page.evaluate(() => window.desktop.load());
   const dueTask = beforePlan.tasks.find((task) => task.title === "吃牛奶");
   expect(
@@ -271,8 +270,8 @@ try {
   const milkRow = listRows.filter({ hasText: "吃牛奶" });
   await expect(milkRow).toContainText(`预计完成 ${today}`);
   await expect(milkRow.getByTitle("逾期")).toHaveCount(0);
-  await page.getByRole("button", { name: /今日安排/ }).click();
-  const dueSection = page.getByRole("region", { name: "预计今天完成" });
+  await page.getByRole("button", { name: "今日任务", exact: true }).click();
+  const dueSection = page.getByRole("region", { name: "近期任务" });
   await expect(dueSection).toContainText("吃牛奶");
   await dueSection
     .getByRole("button", { name: "安排到今天：吃牛奶" })
@@ -296,14 +295,14 @@ try {
   });
   await milkCheckbox.click();
   await expect(milkCheckbox).toBeChecked();
-  await page.getByRole("button", { name: /今日安排/ }).click();
+  await page.getByRole("button", { name: "今日任务", exact: true }).click();
   const completedToday = page.locator("details.today-completed");
   await completedToday.locator("summary").click();
   await expect(completedToday).toContainText("吃牛奶");
   await page.getByRole("button", { name: /所有任务/ }).click();
   await milkCheckbox.click();
   await expect(milkCheckbox).not.toBeChecked();
-  await page.getByRole("button", { name: /今日安排/ }).click();
+  await page.getByRole("button", { name: "今日任务", exact: true }).click();
   await expect(page.locator(".today-plan")).toContainText("吃牛奶");
   expect(
     (await page.evaluate(() => window.desktop.load())).arrangements,
@@ -315,19 +314,19 @@ try {
     return date.toLocaleDateString("sv-SE");
   });
   await page
-    .getByRole("button", { name: "记下一件事", exact: true })
+    .getByRole("button", { name: "添加任务", exact: true })
     .first()
     .click();
-  await dialog.getByLabel("任务名称").fill("整理明天的材料");
-  await dialog.getByLabel("所属任务").selectOption(parent.id);
-  await dialog.getByLabel("预计开始日期").fill(tomorrow);
-  await dialog.getByLabel("预计完成日期").fill(tomorrow);
-  await expect(dialog.getByText("安排一次推进", { exact: true })).toHaveCount(
+  await detail.getByLabel("任务名称").fill("整理明天的材料");
+  await detail.getByLabel("所属任务").selectOption(parent.id);
+  await detail.getByLabel("预计开始日期").fill(tomorrow);
+  await detail.getByLabel("预计完成日期").fill(tomorrow);
+  await expect(detail.getByText("安排一次推进", { exact: true })).toHaveCount(
     0,
   );
-  await expect(dialog.getByLabel("本次阶段目标")).toHaveCount(0);
-  await dialog.getByRole("button", { name: "保存任务", exact: true }).click();
-  await expect(dialog).toHaveCount(0);
+  await expect(detail.getByLabel("本次阶段目标")).toHaveCount(0);
+  await detail.getByRole("button", { name: "保存任务", exact: true }).click();
+  await expect(detail).toHaveCount(0);
   await page.evaluate(async (date) => {
     const state = await window.desktop.load();
     const task = state.tasks.find((item) => item.title === "整理明天的材料");
@@ -378,11 +377,11 @@ try {
   await expect(action).toBeFocused();
   await expect(action).toBeEnabled();
   await action.press("Enter");
-  await expect(dialog).toHaveCount(0);
+  await expect(detail).toHaveCount(0);
   await expect(action).toHaveCount(0);
   await expect(futureRow).toBeFocused();
   await expect(futureRow).toContainText("今日");
-  await page.getByRole("button", { name: /今日安排/ }).click();
+  await page.getByRole("button", { name: "今日任务", exact: true }).click();
   await expect(page.locator(".today-plan .task-name")).toHaveText([
     "吃牛奶",
     "整理明天的材料",

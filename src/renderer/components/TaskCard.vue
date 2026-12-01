@@ -1,9 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import {
-  ArrowUp,
-  ArrowDown,
-  ArrowUpRight,
   Check,
   Square,
   SquareCheck,
@@ -19,7 +16,6 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
 } from "reka-ui";
-import Button from "./ui/button/Button.vue";
 import TaskProgressBar from "./TaskProgressBar.vue";
 import { useWorkspace } from "@/stores/workspace";
 import { taskStatusLabel } from "../lib/recurrence";
@@ -30,13 +26,12 @@ import type { taskProgressReader } from "../../domain/progress";
 const props = defineProps<{
   task?: Task;
   arrangement: Arrangement;
-  portrait: boolean;
   readProgress: ReturnType<typeof taskProgressReader>;
   focus?: boolean;
   focusedTaskId?: string | null;
   moveTaskId?: string;
   movingGroup?: boolean;
-  dueTaskIds?: Set<string>;
+  recentTaskIds?: Set<string>;
   previousTaskId?: string;
   nextTaskId?: string;
   selectable?: boolean;
@@ -91,7 +86,7 @@ const childRows = computed(() => {
     if (
       !scheduledIds.has(task.id) &&
       !skippedIds.has(task.id) &&
-      !props.dueTaskIds?.has(task.id)
+      !props.recentTaskIds?.has(task.id)
     )
       entries.set(task.id, { taskId: task.id, title: task.title, task });
   }
@@ -144,8 +139,7 @@ function completionLocked(item: Arrangement, task?: Task) {
 const kindLabel = computed(() => arrangementKind(props.arrangement));
 const showScope = computed(
   () =>
-    !props.arrangement.recurrence &&
-    (!props.portrait || props.arrangement.scope !== title.value),
+    !props.arrangement.recurrence && props.arrangement.scope !== title.value,
 );
 const canFocus = computed(
   () => !props.focus && (!props.arrangement.done || hasPendingChildren.value),
@@ -232,7 +226,6 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
     v-else
     :class="['task-card', { focused: focus, 'stage-done': arrangement.done }]"
   >
-    <div v-if="focus && !portrait" class="eyebrow">当前聚焦</div>
     <div class="task-head">
       <CirclePause
         v-if="store.isRecurrenceStopped(arrangement.taskId)"
@@ -279,25 +272,20 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
           v-if="
             task &&
             !arrangement.recurrence &&
-            (!portrait ||
-              task.startDate ||
-              task.expectedDate ||
-              task.status !== 'todo')
+            (task.startDate || task.expectedDate || task.status !== 'todo')
           "
           class="task-meta"
         >
           <span v-if="task.startDate || task.expectedDate"
             ><CalendarDays :size="12" />
-            <template v-if="portrait && task.startDate && task.expectedDate">
+            <template v-if="task.startDate && task.expectedDate">
               {{ task.startDate }} → {{ task.expectedDate }}
             </template>
             <template v-else-if="task.startDate"
               >预计开始 {{ task.startDate }}</template
             >
-            <template v-if="task.expectedDate && (!portrait || !task.startDate)"
-              >预计完成 {{ task.expectedDate }}</template
-            > </span
-          ><span v-if="!portrait || task.status !== 'todo'"
+            <template v-else>预计完成 {{ task.expectedDate }}</template> </span
+          ><span v-if="task.status !== 'todo'"
             >{{ arrangement.done && task.status !== "done" ? "整体任务：" : ""
             }}{{ statusLabels[task.status] }}</span
           >
@@ -312,16 +300,8 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
           "
         />
       </div>
-      <button
-        v-if="!portrait"
-        class="icon-button"
-        aria-label="查看任务详情"
-        @click="openDetails(task)"
-      >
-        <ArrowUpRight :size="17" />
-      </button>
       <DropdownMenuRoot
-        v-else-if="canFocus || canRemove || previousTaskId || nextTaskId"
+        v-if="canFocus || canRemove || previousTaskId || nextTaskId"
       >
         <DropdownMenuTrigger
           class="icon-button task-more"
@@ -532,53 +512,5 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
         </li>
       </ul>
     </component>
-    <p
-      v-if="!portrait && focus && task?.description && !arrangement.recurrence"
-      class="muted background-preview"
-    >
-      {{ task.description }}
-    </p>
-    <div
-      v-if="!portrait && (canRemove || hasPendingChildren)"
-      class="task-footer"
-    >
-      <Button
-        v-if="canFocus"
-        variant="ghost"
-        @click="emit('focusTask', moveTaskId ?? arrangement.taskId)"
-        >聚焦这件事</Button
-      ><span v-else-if="focus && children.length" class="muted">{{
-        `${children.filter((child) => child.item.done).length} / ${children.length} 子任务完成`
-      }}</span>
-      <div class="row task-actions">
-        <button
-          v-if="previousTaskId"
-          class="icon-button"
-          aria-label="上移安排"
-          :disabled="movingGroup"
-          @click="
-            emit('moveGroup', moveTaskId ?? arrangement.taskId, previousTaskId)
-          "
-        >
-          <ArrowUp :size="14" />
-        </button>
-        <button
-          v-if="nextTaskId"
-          class="icon-button"
-          aria-label="下移安排"
-          :disabled="movingGroup"
-          @click="
-            emit('moveGroup', moveTaskId ?? arrangement.taskId, nextTaskId)
-          "
-        >
-          <ArrowDown :size="14" /></button
-        ><Button
-          v-if="canRemove"
-          variant="ghost"
-          @click="unschedule(arrangement)"
-          >{{ arrangement.recurrence ? "跳过今天" : "移出当日" }}</Button
-        >
-      </div>
-    </div>
   </article>
 </template>

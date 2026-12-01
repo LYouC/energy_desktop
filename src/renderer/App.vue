@@ -20,13 +20,10 @@ import {
   Plus,
   Leaf,
   Settings,
-  Coffee,
   Search,
   Check,
   Square,
   SquareCheck,
-  PanelLeftClose,
-  PanelLeftOpen,
   Repeat2,
 } from "lucide-vue-next";
 import { useWorkspace } from "./stores/workspace";
@@ -51,12 +48,10 @@ import {
   taskAncestorIds,
 } from "../domain/recurrence";
 import {
-  completedUnscheduledTasksDue,
   isArrangementDone,
   isArrangementPending,
   schedulableTodayTasks,
   unplannedTasksOnDate,
-  unscheduledTasksDue,
 } from "../domain/operations";
 import {
   localDate,
@@ -67,11 +62,9 @@ import {
   type Arrangement,
   type Task,
 } from "../domain/model";
-const props = defineProps<{ portrait: boolean }>();
 const store = useWorkspace();
 const view = ref<"today" | "all" | "settings">("today");
-const labels = { today: "今日安排", all: "所有任务", settings: "设置" };
-const portraitTabs = [
+const tabs = [
   { id: "today", label: "今日任务", icon: CalendarDays },
   { id: "all", label: "所有任务", icon: ListTodo },
   { id: "settings", label: "设置", icon: Settings },
@@ -86,42 +79,16 @@ const historyOpen = computed({
     if (!open) historyId.value = null;
   },
 });
-const settingsOpen = ref(false);
 const settingsError = ref("");
 const settingsSaved = ref(false);
 const savingSettings = ref(false);
 const modelSettingsOpen = ref(false);
+let settingsInitialized = false;
 const preferences = ref("");
 const theme = ref<"light" | "dark" | "system">("system");
 const focusId = ref<string | null>(null);
 const contextTaskId = ref<string | null>(null);
-const sidebarCollapsed = ref(
-  localStorage.getItem("xixu-sidebar-collapsed") === "1",
-);
-const chatCollapsed = ref(
-  props.portrait || localStorage.getItem("xixu-chat-collapsed") === "1",
-);
-const chatWidth = ref<number | null>(
-  Number(localStorage.getItem("xixu-chat-width")) || null,
-);
-watch(sidebarCollapsed, (value) =>
-  localStorage.setItem("xixu-sidebar-collapsed", value ? "1" : "0"),
-);
-watch(chatCollapsed, (value) => {
-  if (!props.portrait)
-    localStorage.setItem("xixu-chat-collapsed", value ? "1" : "0");
-});
-watch(chatWidth, (value) => {
-  if (value) localStorage.setItem("xixu-chat-width", String(value));
-  else localStorage.removeItem("xixu-chat-width");
-});
-const shellStyle = computed(() => {
-  const style: Record<string, string> = {};
-  if (sidebarCollapsed.value) style["--sidebar-w"] = "var(--sidebar-collapsed)";
-  if (chatWidth.value) style["--chat-w"] = `${chatWidth.value}px`;
-  if (chatCollapsed.value) style["--chat-col"] = "48px";
-  return style;
-});
+const chatOpen = ref(false);
 const search = ref("");
 const importanceFilter = ref<Task["importance"] | "all">("all");
 const typeFilter = ref<"all" | "single" | "repeated">("all");
@@ -275,18 +242,14 @@ const pending = computed(() => arrangements.value.filter((item) => !item.done));
 const unplannedToday = computed(() =>
   unplannedTasksOnDate(store.state, date.value),
 );
-const dueToday = computed(() =>
-  props.portrait
-    ? unplannedToday.value.filter((task) => task.status !== "done")
-    : unscheduledTasksDue(store.state, date.value),
+const recentTasks = computed(() =>
+  unplannedToday.value.filter((task) => task.status !== "done"),
 );
-const completedDueToday = computed(() =>
-  props.portrait
-    ? unplannedToday.value.filter((task) => task.status === "done")
-    : completedUnscheduledTasksDue(store.state, date.value),
+const completedRecentTasks = computed(() =>
+  unplannedToday.value.filter((task) => task.status === "done"),
 );
-const dueTaskIds = computed(
-  () => new Set(dueToday.value.map((task) => task.id)),
+const recentTaskIds = computed(
+  () => new Set(recentTasks.value.map((task) => task.id)),
 );
 const schedulableTodayIds = computed(
   () =>
@@ -319,10 +282,12 @@ async function scheduleToday(taskId: string, event: MouseEvent) {
     if (date.value !== localDate()) await refreshDate();
     if (date.value !== localDate() || view.value !== source || selecting.value)
       return;
-    const eligible = fromToday ? dueTaskIds.value : schedulableTodayIds.value;
+    const eligible = fromToday
+      ? recentTaskIds.value
+      : schedulableTodayIds.value;
     if (!eligible.has(taskId)) return;
     await store.dispatch({
-      type: fromToday && !props.portrait ? "scheduleDueToday" : "scheduleToday",
+      type: "scheduleToday",
       taskId,
       date: date.value,
     });
@@ -352,18 +317,18 @@ async function focusStageControl(taskId: string) {
     return;
   const selector = `[data-stage-task-id="${CSS.escape(taskId)}"]`;
   const exact = document.querySelector<HTMLElement>(
-    `.today-plan ${selector}, .today-due ${selector}, details.today-completed[open] ${selector}`,
+    `.today-plan ${selector}, .recent-tasks ${selector}, details.today-completed[open] ${selector}`,
   );
   const completedSummary = document.querySelector<HTMLElement>(
     "details.today-completed > summary",
   );
   const target =
     (exact?.getClientRects().length ? exact : null) ??
-    (completedDueToday.value.some(({ id }) => id === taskId)
+    (completedRecentTasks.value.some(({ id }) => id === taskId)
       ? completedSummary
       : null) ??
     document.querySelector<HTMLElement>(
-      ".today-plan .focused .check, .today-due .check",
+      ".today-plan .focused .check, .recent-tasks .check",
     ) ??
     completedSummary ??
     document.querySelector<HTMLElement>(".today-heading h1");
@@ -412,7 +377,7 @@ const todayCompletedCount = computed(() =>
   completedGroups.value.reduce(
     (count, group) =>
       count + 1 + group.subtasks.filter(({ item }) => item.done).length,
-    completedDueToday.value.length,
+    completedRecentTasks.value.length,
   ),
 );
 const repeatStatuses = computed(() =>
@@ -543,18 +508,12 @@ const historicalUnfinished = computed(
     ).length,
 );
 async function openEditor(task: Task) {
-  if (
-    props.portrait &&
-    !editor.value &&
-    document.activeElement instanceof HTMLElement
-  )
+  if (!editor.value && document.activeElement instanceof HTMLElement)
     editorTrigger = document.activeElement;
   editor.value = JSON.parse(JSON.stringify(task));
-  if (props.portrait) {
-    await nextTick();
-    detailPage.value?.scrollTo(0, 0);
-    detailPage.value?.querySelector("h1")?.focus({ preventScroll: true });
-  }
+  await nextTick();
+  detailPage.value?.scrollTo(0, 0);
+  detailPage.value?.querySelector("h1")?.focus({ preventScroll: true });
 }
 function edit(task: Task) {
   if (tasksById.value.has(task.id)) contextTaskId.value = task.id;
@@ -565,7 +524,6 @@ function addTask() {
 }
 async function closeEditor() {
   editor.value = null;
-  if (!props.portrait) return;
   await nextTick();
   const target = editorTrigger?.getClientRects().length
     ? editorTrigger
@@ -700,16 +658,13 @@ async function confirmDelete() {
     deleting.value = false;
   }
 }
-function openSettings() {
-  preferences.value = store.state.preferences;
-  theme.value = store.state.theme;
-  settingsError.value = "";
-  settingsSaved.value = false;
-  settingsOpen.value = true;
-}
-function selectView(tab: (typeof portraitTabs)[number]["id"]) {
+function selectView(tab: (typeof tabs)[number]["id"]) {
   if (tab === view.value) return;
-  if (tab === "settings" && !settingsOpen.value) openSettings();
+  if (tab === "settings" && !settingsInitialized) {
+    preferences.value = store.state.preferences;
+    theme.value = store.state.theme;
+    settingsInitialized = true;
+  }
   view.value = tab;
 }
 async function saveSettings() {
@@ -722,7 +677,6 @@ async function saveSettings() {
       preferences: preferences.value,
       theme: theme.value,
     });
-    if (!props.portrait) settingsOpen.value = false;
     settingsSaved.value = true;
   } catch (cause) {
     settingsError.value = `保存设置失败：${String(cause)}`;
@@ -750,95 +704,14 @@ async function energy(event: Event) {
     <p v-else>正在打开本地工作台…</p>
     <Button v-if="store.error" @click="store.load">重试打开</Button>
   </div>
-  <div
-    v-else
-    :class="portrait ? 'portrait-shell' : 'app-shell'"
-    :style="portrait ? undefined : shellStyle"
-  >
-    <aside
-      v-if="!portrait"
-      class="sidebar"
-      :class="{ collapsed: sidebarCollapsed }"
-    >
-      <div class="brand">
-        <Sun :size="34" :stroke-width="1.3" />
-        <div v-if="!sidebarCollapsed">
-          <strong>息序</strong><small>小步前行 · 从容生长</small>
-        </div>
-      </div>
-      <Button
-        variant="outline"
-        class="new-task"
-        :aria-label="sidebarCollapsed ? '记下一件事' : undefined"
-        :title="sidebarCollapsed ? '记下一件事' : undefined"
-        @click="addTask"
-        ><Plus :size="16" /><span v-if="!sidebarCollapsed"
-          >记下一件事</span
-        ></Button
-      >
-      <nav aria-label="主导航">
-        <button
-          :class="{ active: view === 'today' }"
-          :aria-current="view === 'today' ? 'page' : undefined"
-          :aria-label="sidebarCollapsed ? '今日安排' : undefined"
-          :title="sidebarCollapsed ? '今日安排' : undefined"
-          @click="view = 'today'"
-        >
-          <Sun :size="18" /><span v-if="!sidebarCollapsed"
-            >今日安排<span>{{ arrangements.length }}</span></span
-          ></button
-        ><button
-          :class="{ active: view === 'all' }"
-          :aria-current="view === 'all' ? 'page' : undefined"
-          :aria-label="sidebarCollapsed ? '所有任务' : undefined"
-          :title="sidebarCollapsed ? '所有任务' : undefined"
-          @click="view = 'all'"
-        >
-          <ListTodo :size="18" /><span v-if="!sidebarCollapsed"
-            >所有任务<span>{{ store.state.tasks.length }}</span></span
-          >
-        </button>
-      </nav>
-      <div class="sidebar-bottom">
-        <p v-if="!sidebarCollapsed" class="quiet-note">
-          <Leaf :size="24" />不必把所有事情，<br />都放进今天。
-        </p>
-        <button
-          class="profile"
-          :aria-label="sidebarCollapsed ? '我的空间 本地保存' : undefined"
-          :title="sidebarCollapsed ? '我的空间' : undefined"
-          @click="openSettings"
-        >
-          <span class="avatar">息</span
-          ><span v-if="!sidebarCollapsed">我的空间<small>本地保存</small></span
-          ><Settings v-if="!sidebarCollapsed" :size="18" />
-        </button>
-        <button
-          class="collapse-toggle"
-          :aria-label="sidebarCollapsed ? '展开导航' : '收起导航'"
-          :aria-expanded="!sidebarCollapsed"
-          @click="sidebarCollapsed = !sidebarCollapsed"
-        >
-          <PanelLeftOpen v-if="sidebarCollapsed" :size="17" />
-          <PanelLeftClose v-else :size="17" />
-        </button>
-      </div>
-    </aside>
-    <main
-      v-show="!portrait || !editor"
-      class="workspace"
-      :class="`view-${view}`"
-    >
-      <header v-if="!portrait" class="topbar">
-        <span>我的空间 <span class="separator">›</span> {{ labels[view] }}</span
-        ><span class="prototype-label">交互原型</span>
-      </header>
+  <div v-else class="portrait-shell">
+    <main v-show="!editor" class="workspace" :class="`view-${view}`">
       <div v-if="store.error" role="alert" class="error-banner">
         {{ store.error }}<button @click="store.error = ''">关闭提示</button>
       </div>
       <div class="main-scroll">
         <template v-if="view === 'today'">
-          <header v-if="portrait" class="page-heading today-heading">
+          <header class="page-heading today-heading">
             <h1 tabindex="-1">今日任务</h1>
             <label
               class="energy-pill"
@@ -859,59 +732,9 @@ async function energy(event: Event) {
               <ChevronDown :size="13" aria-hidden="true" />
             </label>
           </header>
-          <header v-else class="page-heading today-heading">
-            <div>
-              <p class="date">
-                {{
-                  new Date(date + "T12:00:00").toLocaleDateString("zh-CN", {
-                    month: "long",
-                    day: "numeric",
-                    weekday: "long",
-                  })
-                }}
-              </p>
-              <h1 tabindex="-1">今天，留一点余地。</h1>
-              <p class="subtitle">把重要的事往前推，也给自己一点空间。</p>
-            </div>
+          <div class="today-section-heading">
+            <h2>待推进</h2>
             <div class="page-actions">
-              <ManageToggle
-                v-if="pending.length || selecting"
-                :active="selecting"
-                @toggle="toggleManaging"
-              />
-              <div class="day-stamp">
-                {{ date.slice(-2)
-                }}<small>{{
-                  new Date(date + "T12:00:00")
-                    .toLocaleDateString("en", { month: "long" })
-                    .toUpperCase()
-                }}</small>
-              </div>
-            </div>
-          </header>
-          <section v-if="!portrait" class="energy">
-            <Sun :size="26" :stroke-width="1.5" />
-            <div>
-              <label for="energy" class="eyebrow">此刻的能量</label
-              ><select
-                id="energy"
-                :value="store.state.energy.value || ''"
-                @change="energy"
-              >
-                <option value="">尚未说明</option>
-                <option v-for="value in energyLabels" :key="value">
-                  {{ value }}
-                </option>
-              </select>
-            </div>
-            <span class="energy-caption">按自己的节奏，稳稳向前。</span>
-          </section>
-          <div
-            class="section-heading"
-            :class="{ 'portrait-section-heading': portrait }"
-          >
-            <h2>{{ portrait ? "待推进" : "今日安排" }}</h2>
-            <div v-if="portrait" class="page-actions">
               <ManageToggle
                 v-if="pending.length || selecting"
                 :active="selecting"
@@ -921,7 +744,7 @@ async function energy(event: Event) {
                 v-if="
                   !selecting &&
                   (arrangements.length ||
-                    dueToday.length ||
+                    recentTasks.length ||
                     todayCompletedCount)
                 "
                 variant="ghost"
@@ -932,9 +755,6 @@ async function energy(event: Event) {
                 ><Plus :size="20"
               /></Button>
             </div>
-            <span v-else-if="pending.length && !selecting" class="muted"
-              >{{ pending.length }} 项待推进</span
-            >
           </div>
           <ManageBar
             v-if="selecting"
@@ -973,19 +793,15 @@ async function energy(event: Event) {
           </div>
           <div
             v-if="
-              !arrangements.length && !dueToday.length && !todayCompletedCount
+              !arrangements.length &&
+              !recentTasks.length &&
+              !todayCompletedCount
             "
             class="empty-state"
           >
             <Sun :size="28" />
             <h2>给今天一个开始</h2>
-            <p>
-              {{
-                portrait
-                  ? "新建任务后，可以在所有任务里安排到今天。"
-                  : "记下一件事，再把它安排到今天。也可以在右侧试着生成安排。"
-              }}
-            </p>
+            <p>新建任务后，可以在所有任务里安排到今天。</p>
             <Button variant="outline" @click="addTask"
               ><Plus :size="16" />记下一件事</Button
             >
@@ -996,7 +812,6 @@ async function energy(event: Event) {
               :key="item.taskId"
               :task="item.task"
               :arrangement="item"
-              :portrait="portrait"
               :read-progress="readProgress"
               selectable
               :selected="isSelected(item.taskId)"
@@ -1009,11 +824,10 @@ async function energy(event: Event) {
               :key="focused.item.taskId"
               :task="focused.item.task"
               :arrangement="focused.item"
-              :portrait="portrait"
               :read-progress="readProgress"
               :subtasks="focused.subtasks"
               :focused-task-id="focusedTaskId"
-              :due-task-ids="dueTaskIds"
+              :recent-task-ids="recentTaskIds"
               :move-task-id="focused.anchor.taskId"
               :moving-group="movingGroups"
               :previous-task-id="
@@ -1030,34 +844,17 @@ async function energy(event: Event) {
             />
             <p v-else class="today-finished" role="status">
               <CircleCheck :size="18" />
-              {{
-                portrait
-                  ? "待推进的任务已完成"
-                  : dueToday.length
-                    ? `已安排的事项均已完成，另有 ${dueToday.length} 项预计今天完成`
-                    : "今日安排已全部完成"
-              }}
+              待推进的任务已完成
             </p>
-            <section
-              v-if="remaining.length"
-              :aria-labelledby="portrait ? undefined : 'remaining-heading'"
-              :aria-label="portrait ? '其余待推进' : undefined"
-            >
-              <div v-if="!portrait" class="remaining-heading">
-                <h3 id="remaining-heading">其余待推进</h3>
-                <span class="muted rest-hint"
-                  ><Coffee :size="14" />需要时歇一会儿</span
-                >
-              </div>
+            <section v-if="remaining.length" aria-label="其余待推进">
               <TaskCard
                 v-for="{ item, subtasks, anchor } in remaining"
                 :key="item.taskId"
                 :task="item.task"
                 :arrangement="item"
-                :portrait="portrait"
                 :read-progress="readProgress"
                 :subtasks="subtasks"
-                :due-task-ids="dueTaskIds"
+                :recent-task-ids="recentTaskIds"
                 :move-task-id="anchor.taskId"
                 :moving-group="movingGroups"
                 :previous-task-id="moveNeighbors.get(anchor.taskId)?.previous"
@@ -1071,21 +868,17 @@ async function energy(event: Event) {
               />
             </section>
           </div>
-          <p v-else-if="portrait" class="muted">还没有排入今天的任务。</p>
+          <p v-else class="muted">还没有排入今天的任务。</p>
           <section
-            v-if="dueToday.length && !selecting"
-            class="today-due"
-            aria-labelledby="due-today-heading"
+            v-if="recentTasks.length && !selecting"
+            class="recent-tasks"
+            aria-labelledby="recent-tasks-heading"
           >
-            <div
-              class="remaining-heading"
-              :class="{ 'portrait-section-heading': portrait }"
-            >
-              <h2 v-if="portrait" id="due-today-heading">近期任务</h2>
-              <h3 v-else id="due-today-heading">预计今天完成</h3>
+            <div class="today-section-heading">
+              <h2 id="recent-tasks-heading">近期任务</h2>
             </div>
             <ul>
-              <li v-for="task in dueToday" :key="task.id">
+              <li v-for="task in recentTasks" :key="task.id">
                 <button
                   class="check"
                   type="button"
@@ -1100,7 +893,7 @@ async function energy(event: Event) {
                   <button class="task-name" type="button" @click="edit(task)">
                     {{ task.title }}
                   </button>
-                  <small v-if="portrait" class="muted recent-task-dates">
+                  <small class="muted recent-task-dates">
                     {{
                       task.expectedDate === date
                         ? "预计今天完成"
@@ -1124,18 +917,12 @@ async function energy(event: Event) {
               </li>
             </ul>
           </section>
-          <details
-            v-if="(portrait || todayCompletedCount) && !selecting"
-            class="today-completed"
-          >
+          <details v-if="!selecting" class="today-completed">
             <summary>
               今日已完成 <span>{{ todayCompletedCount }} 项</span>
-              <ChevronDown v-if="portrait" :size="20" aria-hidden="true" />
+              <ChevronDown :size="20" aria-hidden="true" />
             </summary>
-            <p
-              v-if="portrait && !todayCompletedCount"
-              class="muted completed-empty"
-            >
+            <p v-if="!todayCompletedCount" class="muted completed-empty">
               今天还没有完成的任务。
             </p>
             <TaskCard
@@ -1143,15 +930,17 @@ async function energy(event: Event) {
               :key="item.taskId"
               :task="item.task"
               :arrangement="item"
-              :portrait="portrait"
               :read-progress="readProgress"
               :subtasks="subtasks"
-              :due-task-ids="dueTaskIds"
+              :recent-task-ids="recentTaskIds"
               @edit="edit"
               @focus-stage="focusStageControl"
             />
-            <ul v-if="completedDueToday.length" class="today-completed-tasks">
-              <li v-for="task in completedDueToday" :key="task.id">
+            <ul
+              v-if="completedRecentTasks.length"
+              class="today-completed-tasks"
+            >
+              <li v-for="task in completedRecentTasks" :key="task.id">
                 <button
                   class="check"
                   type="button"
@@ -1184,11 +973,7 @@ async function energy(event: Event) {
         <template v-else-if="view === 'all'"
           ><header class="page-heading">
             <div class="page-heading-copy">
-              <p v-if="!portrait" class="date">我的任务总览</p>
               <h1 tabindex="-1">所有任务</h1>
-              <p v-if="!portrait" class="subtitle">
-                想做的事先记下来，留给合适的时候。
-              </p>
             </div>
             <div class="page-actions">
               <Button v-if="!selecting" variant="outline" @click="addTask"
@@ -1537,14 +1322,9 @@ async function energy(event: Event) {
         </template>
       </div>
     </main>
-    <nav
-      v-if="portrait"
-      v-show="!editor"
-      class="bottom-nav"
-      aria-label="主导航"
-    >
+    <nav v-show="!editor" class="bottom-nav" aria-label="主导航">
       <button
-        v-for="tab in portraitTabs"
+        v-for="tab in tabs"
         :key="tab.id"
         type="button"
         :aria-current="view === tab.id ? 'page' : undefined"
@@ -1558,15 +1338,12 @@ async function energy(event: Event) {
       </button>
     </nav>
     <AgentLauncher
-      v-if="portrait"
       v-show="!editor && view !== 'settings'"
-      @open="chatCollapsed = false"
+      @open="chatOpen = true"
     />
     <ChatPanel
-      v-model:collapsed="chatCollapsed"
-      :portrait="portrait"
+      v-model:open="chatOpen"
       :focused-id="contextTaskId ?? focusedTaskId"
-      @resize="chatWidth = $event"
     />
     <Modal
       v-model:open="deleteOpen"
@@ -1628,13 +1405,8 @@ async function energy(event: Event) {
         </li>
       </ul>
     </Modal>
-    <component
-      v-if="editor"
-      :is="portrait ? 'main' : 'div'"
-      ref="detailPage"
-      :class="portrait ? 'detail-page' : 'editor-host'"
-    >
-      <header v-if="portrait" class="detail-header">
+    <main v-if="editor" ref="detailPage" class="detail-page">
+      <header class="detail-header">
         <button
           type="button"
           class="icon-button"
@@ -1657,37 +1429,10 @@ async function energy(event: Event) {
         :key="editor.id"
         :task="editor"
         :date="date"
-        :portrait="portrait"
         @edit="edit"
         @close="closeEditor"
       />
-    </component>
-    <ModelSettings v-if="portrait" v-model:open="modelSettingsOpen" />
-    <Modal
-      v-else
-      v-model:open="settingsOpen"
-      title="工作台设置"
-      description="主题和明确偏好会保存在本机。"
-      ><form class="task-form" @submit.prevent="saveSettings">
-        <label
-          >主题<select v-model="theme">
-            <option value="system">跟随系统</option>
-            <option value="light">浅色</option>
-            <option value="dark">深色</option>
-          </select></label
-        ><label
-          >明确偏好<textarea
-            v-model="preferences"
-            rows="5"
-            placeholder="例如，上午适合专注，晚上留出休息时间。"
-          />
-        </label>
-        <p v-if="settingsError" role="alert" class="notice error">
-          {{ settingsError }}
-        </p>
-        <p class="notice">模型凭据仅保存在本机，任务与对话不会离开本机。</p>
-        <Button type="submit">保存设置</Button>
-      </form></Modal
-    >
+    </main>
+    <ModelSettings v-model:open="modelSettingsOpen" />
   </div>
 </template>

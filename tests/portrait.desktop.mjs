@@ -10,7 +10,6 @@ const app = await electron.launch({
   env: {
     ...process.env,
     XIXU_DATA_DIR: dataDir,
-    XIXU_LAYOUT: "",
     XIXU_API_KEY: "",
   },
 });
@@ -184,6 +183,18 @@ try {
   await page.screenshot({ path: "test-results/portrait-today-dark.png" });
 
   const nativeWindow = await app.browserWindow(page);
+  await nativeWindow.evaluate((window) => window.setSize(720, 610));
+  const shell = page.locator(".portrait-shell");
+  await expect
+    .poll(() =>
+      shell.evaluate((element) => {
+        const { left, width } = element.getBoundingClientRect();
+        return width === 560 && Math.abs(left - (innerWidth - width) / 2) < 1;
+      }),
+    )
+    .toBe(true);
+  await expect(nav.getByRole("button")).toHaveCount(3);
+
   await nativeWindow.evaluate((window) => window.setSize(320, 610));
   await expect
     .poll(() => page.evaluate(() => innerWidth))
@@ -207,7 +218,7 @@ try {
   await expect(sheet).toHaveCount(0);
   expect(errors).toEqual([]);
   console.log(
-    "PASS: portrait navigation, detail, today ranges, launcher, settings and narrow layout",
+    "PASS: portrait navigation, detail, today ranges, launcher, settings and layout at wide and narrow window sizes",
   );
 } finally {
   await app.close();

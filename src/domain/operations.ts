@@ -75,12 +75,6 @@ export function unscheduledTasksDue(state: State, date: string) {
   );
 }
 
-export function completedUnscheduledTasksDue(state: State, date: string) {
-  return unplannedOrdinaryTasks(state, date).filter(
-    (task) => task.status === "done" && task.expectedDate === date,
-  );
-}
-
 export function unplannedTasksOnDate(state: State, date: string) {
   return unplannedOrdinaryTasks(state, date).filter((task) => {
     const start = task.startDate || task.expectedDate;
@@ -787,14 +781,11 @@ export function applyCommand(
     case "schedule":
       schedule(state, command.taskId, command.date, command.scope);
       break;
-    case "scheduleToday":
-    case "scheduleDueToday": {
+    case "scheduleToday": {
       if (command.date !== date) break;
-      const eligible =
-        command.type === "scheduleDueToday"
-          ? unscheduledTasksDue(state, date)
-          : schedulableTodayTasks(state, date);
-      const task = eligible.find(({ id }) => id === command.taskId);
+      const task = schedulableTodayTasks(state, date).find(
+        ({ id }) => id === command.taskId,
+      );
       if (task) schedule(state, task.id, date, task.title);
       break;
     }

@@ -1,37 +1,11 @@
-:root.portrait {
-  --portrait-width: 560px;
-  --nav-height: 77px;
-  --portrait-gutter: clamp(14px, 4.5vw, 24px);
-  --bg: #f9f6ef;
-  --rail: #ecefe5;
-  --surface: #fffcf6;
-  --ink: #233029;
-  --soft: #e1ead7;
-  --line: #dcded3;
-  --focus-border: #a7ba96;
-  --accent: #3f612f;
-  --button: #3d5a2b;
-}
-:root.portrait.dark {
-  --bg: #191f1a;
-  --rail: #202920;
-  --surface: #222b23;
-  --ink: #ebefe4;
-  --soft: #303f2e;
-  --line: #3c483a;
-  --focus-border: #637c59;
-  --accent: #bed7a8;
-  --button: #b7ce9e;
-}
-.portrait body {
+body {
   background: var(--rail);
   font-size: 14px;
 }
-.portrait .window-titlebar {
+.window-titlebar {
   background: var(--bg);
 }
-.portrait
-  :is(.main-scroll, .detail-page, .chat-scroll, .modal-content, .presets) {
+:is(.main-scroll, .detail-page, .chat-scroll, .modal-content, .presets) {
   scrollbar-width: thin;
   scrollbar-color: var(--control) transparent;
 }
@@ -134,22 +108,23 @@
   background: var(--surface);
   color: var(--ink);
 }
-.portrait-shell .portrait-section-heading {
+.today-section-heading {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   min-height: 38px;
   padding: 0;
   border: 0;
   margin: 0 0 7px;
 }
-.portrait-section-heading h2 {
+.today-section-heading h2 {
   display: flex;
   align-items: center;
   gap: 10px;
   font-size: 19px;
   font-weight: 700;
 }
-.portrait-section-heading h2::before {
+.today-section-heading h2::before {
   content: "";
   width: 5px;
   height: 20px;
@@ -220,10 +195,10 @@
   width: 21px;
   height: 21px;
 }
-.portrait-shell .today-due {
+.portrait-shell .recent-tasks {
   margin-block: 22px 10px;
 }
-.portrait-shell .today-due li > div,
+.portrait-shell .recent-tasks li > div,
 .portrait-shell .today-completed-tasks li > div {
   flex: 1;
   min-width: 0;
@@ -321,6 +296,7 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   min-height: var(--nav-height);
+  gap: 6px;
   padding: 6px 7px;
   border-top: 1px solid var(--line);
   background: var(--rail);
@@ -328,6 +304,9 @@
 .bottom-nav button {
   display: grid;
   place-items: center;
+  border: 0;
+  padding-block: 10px;
+  background: transparent;
   border-radius: 12px;
   outline-offset: -3px;
   color: var(--text);
@@ -411,7 +390,6 @@
 }
 .agent-sheet .chat {
   width: 100%;
-  border: 0;
 }
 .agent-sheet .chat-header {
   height: 54px;
@@ -463,9 +441,6 @@
 .agent-sheet .send {
   width: 36px;
   height: 34px;
-}
-.editor-host {
-  display: contents;
 }
 .detail-page {
   overflow: auto;
@@ -559,10 +534,10 @@
   display: block;
   color: var(--muted);
 }
-.portrait .modal-content {
+.modal-content {
   padding: 16px;
 }
-.portrait .loading {
+.loading {
   padding: 35px;
 }
 

@@ -315,7 +315,7 @@ export const commandSchema = z.discriminatedUnion("type", [
     scope: z.string().trim().min(1),
   }),
   z.object({
-    type: z.literal(["scheduleToday", "scheduleDueToday"]),
+    type: z.literal("scheduleToday"),
     taskId: z.string(),
     date: recurrenceDate,
   }),

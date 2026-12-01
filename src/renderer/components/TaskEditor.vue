@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { ref, computed } from "vue";
-import Modal from "./Modal.vue";
 import Button from "./ui/button/Button.vue";
 import TaskProgressBar from "./TaskProgressBar.vue";
 import { useWorkspace } from "@/stores/workspace";
@@ -23,7 +22,7 @@ import {
   type RecurrenceRule,
   type Task,
 } from "../../domain/model";
-const props = defineProps<{ task: Task; date: string; portrait: boolean }>();
+const props = defineProps<{ task: Task; date: string }>();
 const emit = defineEmits<{
   close: [];
   edit: [task: Task];
@@ -127,12 +126,6 @@ const repeatPreview = computed(() => {
   return ruleChanged.value
     ? `保存后按新规则安排，下一次 ${date}`
     : `下次安排 ${date}`;
-});
-const open = computed({
-  get: () => true,
-  set: (value) => {
-    if (!value) emit("close");
-  },
 });
 const error = ref("");
 const deleting = ref(false);
@@ -308,26 +301,13 @@ async function toggleRecurrence() {
 }
 </script>
 <template>
-  <component
-    :is="portrait ? 'section' : Modal"
-    v-bind="
-      portrait
-        ? { class: 'detail-form' }
-        : {
-            open,
-            'onUpdate:open': (value: boolean) => (open = value),
-            title: existing ? '任务详情' : '记下一件事',
-            description: '先记下要做的事，日期与说明都可以稍后补充。',
-          }
-    "
-  >
+  <section class="detail-form">
     <form class="task-form" @submit.prevent="save()">
       <label
         >任务名称<input
           v-model="draft.title"
           required
           maxlength="200"
-          :autofocus="!portrait"
           placeholder="想推进什么？"
       /></label>
       <div class="form-grid">
@@ -537,5 +517,5 @@ async function toggleRecurrence() {
         >
       </section>
     </form>
-  </component>
+  </section>
 </template>

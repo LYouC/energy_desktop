@@ -5,7 +5,7 @@ import path from "node:path";
 
 const directory = await mkdtemp(path.join(tmpdir(), "xixu-agent-context-"));
 const app = await electron.launch({
-  args: [".", "--landscape"],
+  args: ["."],
   env: {
     ...process.env,
     XIXU_DATA_DIR: directory,
@@ -97,6 +97,7 @@ try {
   const dialog = page.getByRole("dialog", { name: "Agent 请求上下文" });
   const composer = page.getByLabel("和息序聊聊");
   const load = () => page.evaluate(() => window.desktop.load());
+  await page.getByRole("button", { name: "打开 Agent 对话" }).click();
   await optimize.click();
   await expect(
     page.getByText("今天没有待优化的安排或预计完成任务。", { exact: true }),
@@ -150,6 +151,7 @@ try {
     });
   });
   await page.reload();
+  await page.getByRole("button", { name: "打开 Agent 对话" }).click();
   await composer.fill("保留没写完的草稿");
   await optimize.click();
   await expect(page.locator(".message.user")).toContainText(
@@ -191,6 +193,7 @@ try {
     .getByRole("button", { name: "接受", exact: true })
     .click();
   await expect(page.locator(".proposal")).toContainText("已接受");
+  await page.getByRole("button", { name: "关闭对话" }).click();
   const childCard = page
     .locator(".task-card.focused")
     .filter({ hasText: "写提纲" });
@@ -203,6 +206,7 @@ try {
   );
   expect(completed.tasks.find(({ id }) => id === "report").status).toBe("todo");
 
+  await page.getByRole("button", { name: "打开 Agent 对话" }).click();
   await composer.fill("第二轮消息");
   await page.getByRole("button", { name: "发送", exact: true }).click();
   await expect(page.getByText("收到第二轮。", { exact: true })).toBeVisible();

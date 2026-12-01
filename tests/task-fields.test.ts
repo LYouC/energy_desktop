@@ -87,7 +87,7 @@ test("两组交错时只交换相邻组，第三组不被越过", () => {
   );
 });
 
-test("预计完成入口以提交时的日期和计划为准，重复点击不覆盖已有进展", () => {
+test("安排到今天以提交时的本地日期为准，重复点击保留原安排", () => {
   const today = "2026-11-23";
   const tomorrow = "2026-11-24";
   const task = { ...newTask(), title: "吃牛奶", expectedDate: today };
@@ -97,21 +97,19 @@ test("预计完成入口以提交时的日期和计划为准，重复点击不�
     [task.id],
   );
   const command = {
-    type: "scheduleDueToday" as const,
+    type: "scheduleToday" as const,
     taskId: task.id,
     date: today,
   };
   assert.deepEqual(applyCommand(due, command, tomorrow).arrangements, []);
-  const rescheduled = applyCommand(
-    due,
-    { type: "saveTask", task: { ...due.tasks[0], expectedDate: tomorrow } },
-    today,
-  );
-  assert.deepEqual(applyCommand(rescheduled, command, today).arrangements, []);
   const arranged = applyCommand(
     due,
     { type: "schedule", taskId: task.id, date: today, scope: "已确认的范围" },
     today,
+  );
+  assert.deepEqual(
+    applyCommand(arranged, command, today).arrangements,
+    arranged.arrangements,
   );
   const done = applyCommand(
     arranged,
@@ -220,11 +218,13 @@ test("仍有当天移除记录的子任务不会从今日或所有任务入口�
   );
   assert.deepEqual(unscheduledTasksDue(state, date), []);
   assert.deepEqual(schedulableTodayTasks(state, date), []);
-  for (const type of ["scheduleDueToday", "scheduleToday"] as const) {
-    const next = applyCommand(state, { type, taskId: task.id, date }, date);
-    assert.deepEqual(next.arrangements, state.arrangements);
-    assert.deepEqual(next.skippedOccurrences, state.skippedOccurrences);
-  }
+  const next = applyCommand(
+    state,
+    { type: "scheduleToday", taskId: task.id, date },
+    date,
+  );
+  assert.deepEqual(next.arrangements, state.arrangements);
+  assert.deepEqual(next.skippedOccurrences, state.skippedOccurrences);
 });
 
 test("A21 整体完成覆盖各层一次性子任务及后来新增的子任务", () => {

@@ -6,7 +6,7 @@ import path from "node:path";
 const directory = await mkdtemp(path.join(tmpdir(), "xixu-today-"));
 await mkdir("test-results", { recursive: true });
 const app = await electron.launch({
-  args: [".", "--landscape"],
+  args: ["."],
   env: { ...process.env, XIXU_DATA_DIR: directory, XIXU_API_KEY: "" },
 });
 try {
@@ -54,7 +54,7 @@ try {
     .toEqual({ status: "done", arrangements: 0 });
   const completed = page.locator(".today-completed");
   const completedSummary = completed.locator(":scope > summary");
-  const due = page.getByRole("region", { name: "预计今天完成" });
+  const due = page.getByRole("region", { name: "近期任务" });
   await expect(due).toHaveCount(0);
   await expect(completedSummary).toHaveText("今日已完成 1 项");
   await expect(completedSummary).toBeFocused();
@@ -68,7 +68,7 @@ try {
   await expect(
     due.getByRole("button", { name: "完成任务：今天唯一的预计任务" }),
   ).toBeFocused();
-  await expect(completedSummary).toHaveCount(0);
+  await expect(completedSummary).toHaveText("今日已完成 0 项");
   await page.evaluate(async () => {
     let state = await window.desktop.load();
     const now = new Date();
@@ -158,15 +158,16 @@ try {
   await expect(completed.getByText("洗衣服", { exact: true })).toBeHidden();
 
   for (const theme of ["light", "dark"]) {
-    await page.getByRole("button", { name: "我的空间 本地保存" }).click();
+    await page.getByRole("button", { name: "设置", exact: true }).click();
     await page.getByLabel("主题").selectOption(theme);
     await page.getByRole("button", { name: "保存设置" }).click();
     if (theme === "dark")
       await expect(page.locator("html")).toHaveClass(/dark/);
     else await expect(page.locator("html")).not.toHaveClass(/dark/);
+    await page.getByRole("button", { name: "今日任务", exact: true }).click();
     await page.screenshot({ path: `test-results/today-${theme}.png` });
   }
-  await page.setViewportSize({ width: 800, height: 900 });
+  await page.setViewportSize({ width: 320, height: 900 });
   await expect
     .poll(() =>
       page.evaluate(() => {
@@ -180,20 +181,18 @@ try {
     .toBe(true);
   await page.screenshot({ path: "test-results/today-narrow.png" });
 
-  await queue.getByRole("button", { name: "上移安排" }).click();
+  await queue.getByRole("button", { name: "回复邮件的安排操作" }).click();
+  await page.getByRole("menuitem", { name: "上移安排" }).click();
   await expect(queue.locator(".task-name")).toHaveText([
     "回复邮件",
     "整理资料",
   ]);
-  await queue
-    .locator("article")
-    .filter({ hasText: "整理资料" })
-    .getByRole("button", { name: "聚焦这件事" })
-    .click();
+  await queue.getByRole("button", { name: "整理资料的安排操作" }).click();
+  await page.getByRole("menuitem", { name: "聚焦这件事" }).click();
   await expect(focus).toContainText("整理资料");
   await expect(queue.locator(".task-name")).toHaveText(["写博客", "回复邮件"]);
   await queue.getByRole("button", { name: "回复邮件", exact: true }).click();
-  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "返回任务列表" }).click();
   await expect(focus).toContainText("整理资料");
 
   for (const title of ["整理资料", "写博客", "回复邮件"]) {
@@ -202,12 +201,12 @@ try {
   }
   await expect(focus).toHaveCount(0);
   await expect(page.locator(".today-finished")).toHaveText(
-    "已安排的事项均已完成，另有 1 项预计今天完成",
+    "待推进的任务已完成",
   );
   await due.getByRole("button", { name: "完成任务：预计完成提醒" }).click();
   await expect(due).toHaveCount(0);
   await expect(page.locator(".today-finished")).toHaveText(
-    "今日安排已全部完成",
+    "待推进的任务已完成",
   );
   await page.getByRole("button", { name: /所有任务/ }).click();
   for (const title of [
@@ -219,7 +218,7 @@ try {
     await expect(
       page.locator(".task-list-row").filter({ hasText: title }),
     ).toContainText("整体完成");
-  await page.getByRole("button", { name: /^今日安排/ }).click();
+  await page.getByRole("button", { name: "今日任务", exact: true }).click();
   await expect(completedSummary).toHaveText("今日已完成 7 项");
   await completedSummary.click();
   await expect(
