@@ -23,7 +23,7 @@ import {
   type RecurrenceRule,
   type Task,
 } from "../../domain/model";
-const props = defineProps<{ task: Task; date: string }>();
+const props = defineProps<{ task: Task; date: string; portrait: boolean }>();
 const emit = defineEmits<{
   close: [];
   edit: [task: Task];
@@ -308,10 +308,18 @@ async function toggleRecurrence() {
 }
 </script>
 <template>
-  <Modal
-    v-model:open="open"
-    :title="existing ? '任务详情' : '记下一件事'"
-    description="先记下要做的事，日期与说明都可以稍后补充。"
+  <component
+    :is="portrait ? 'section' : Modal"
+    v-bind="
+      portrait
+        ? { class: 'detail-form' }
+        : {
+            open,
+            'onUpdate:open': (value: boolean) => (open = value),
+            title: existing ? '任务详情' : '记下一件事',
+            description: '先记下要做的事，日期与说明都可以稍后补充。',
+          }
+    "
   >
     <form class="task-form" @submit.prevent="save()">
       <label
@@ -319,7 +327,7 @@ async function toggleRecurrence() {
           v-model="draft.title"
           required
           maxlength="200"
-          autofocus
+          :autofocus="!portrait"
           placeholder="想推进什么？"
       /></label>
       <div class="form-grid">
@@ -529,5 +537,5 @@ async function toggleRecurrence() {
         >
       </section>
     </form>
-  </Modal>
+  </component>
 </template>

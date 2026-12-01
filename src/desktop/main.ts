@@ -11,6 +11,9 @@ import { AgentContextHistory } from "./agent-context";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const devServerUrl = process.env.VITE_DEV_SERVER_URL;
+const landscape =
+  process.argv.includes("--landscape") ||
+  process.env.XIXU_LAYOUT === "landscape";
 let database: WorkspaceDatabase | undefined;
 function getDatabase() {
   database ??= new WorkspaceDatabase(
@@ -28,10 +31,10 @@ const primary = app.requestSingleInstanceLock();
 if (!primary) app.quit();
 async function createWindow() {
   const window = new BrowserWindow({
-    width: 1380,
-    height: 920,
-    minWidth: 760,
-    minHeight: 640,
+    width: landscape ? 1380 : 440,
+    height: landscape ? 920 : 900,
+    minWidth: landscape ? 760 : 320,
+    minHeight: landscape ? 640 : 520,
     title: "息序",
     frame: false,
     backgroundColor: "#FCFBF8",
@@ -49,8 +52,13 @@ async function createWindow() {
   };
   window.on("maximize", publishWindowState);
   window.on("unmaximize", publishWindowState);
-  if (devServerUrl) await window.loadURL(devServerUrl);
-  else await window.loadFile(path.join(root, "../dist/index.html"));
+  const query = landscape ? { layout: "landscape" } : undefined;
+  if (devServerUrl) {
+    const url = new URL(devServerUrl);
+    if (landscape) url.searchParams.set("layout", "landscape");
+    await window.loadURL(url.href);
+  } else
+    await window.loadFile(path.join(root, "../dist/index.html"), { query });
 }
 app.whenReady().then(() => {
   if (!primary) return;

@@ -81,6 +81,14 @@ export function completedUnscheduledTasksDue(state: State, date: string) {
   );
 }
 
+export function unplannedTasksOnDate(state: State, date: string) {
+  return unplannedOrdinaryTasks(state, date).filter((task) => {
+    const start = task.startDate || task.expectedDate;
+    const end = task.expectedDate || task.startDate;
+    return task.status !== "abandoned" && start <= date && date <= end;
+  });
+}
+
 function hasCompletedOrdinaryAncestor(tasks: Task[], taskId: string) {
   const byId = new Map(tasks.map((task) => [task.id, task]));
   return taskAncestorIds(byId, taskId).some(

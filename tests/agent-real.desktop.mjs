@@ -15,6 +15,7 @@ async function launch() {
   });
   const page = await app.firstWindow();
   page.on("pageerror", (error) => errors.push(error.message));
+  await page.getByRole("button", { name: "打开 Agent 对话" }).click();
   return { app, page };
 }
 let { app, page } = await launch();
@@ -23,6 +24,7 @@ try {
   expect(publicConfig.hasKey).toBe(true);
   expect(Object.keys(publicConfig).sort()).toEqual([
     "baseURL",
+    "contextDebug",
     "hasKey",
     "model",
   ]);

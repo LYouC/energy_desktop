@@ -20,8 +20,9 @@ try {
       contextDebug: false,
     },
   );
+  await page.getByRole("button", { name: "设置", exact: true }).click();
   await expect(page.getByRole("button", { name: "调试上下文" })).toHaveCount(0);
-  await page.getByRole("button", { name: "模型设置", exact: true }).click();
+  await page.getByRole("button", { name: /^模型设置/ }).click();
   await expect(page.getByLabel("模型 API Key")).toHaveValue("");
   console.log(
     "PASS: packaged Agent IPC, SQLite, model settings; development credential absent",

@@ -8,7 +8,7 @@ await mkdir("test-results", { recursive: true });
 const errors = [];
 async function launch() {
   const app = await electron.launch({
-    args: ["."],
+    args: [".", "--landscape"],
     env: { ...process.env, XIXU_DATA_DIR: dataDir },
   });
   const page = await app.firstWindow();

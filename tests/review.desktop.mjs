@@ -6,7 +6,7 @@ import path from "node:path";
 const directory = await mkdtemp(path.join(tmpdir(), "xixu-review-"));
 await mkdir("test-results", { recursive: true });
 const app = await electron.launch({
-  args: ["."],
+  args: [".", "--landscape"],
   env: { ...process.env, XIXU_DATA_DIR: directory },
 });
 const page = await app.firstWindow();

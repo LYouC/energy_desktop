@@ -17,7 +17,9 @@ import {
   Settings,
   PanelRightClose,
   PanelRightOpen,
+  X,
 } from "lucide-vue-next";
+import AgentSheet from "./AgentSheet.vue";
 import Button from "./ui/button/Button.vue";
 import Modal from "./Modal.vue";
 import ModelSettings from "./ModelSettings.vue";
@@ -40,12 +42,17 @@ import {
 const props = defineProps<{
   focusedId: string | null;
   collapsed: boolean;
+  portrait: boolean;
 }>();
 const emit = defineEmits<{
   "update:collapsed": [value: boolean];
   resize: [width: number | null];
 }>();
 const store = useWorkspace();
+const sheetOpen = computed({
+  get: () => !props.collapsed,
+  set: (value) => emit("update:collapsed", !value),
+});
 const draft = ref(""),
   running = ref(false),
   history = ref(false),
@@ -122,6 +129,16 @@ watch([() => messages.value.length, streamText, submittedText], async () => {
     top: scroll.value.scrollHeight,
     behavior: "smooth",
   });
+});
+watch(
+  scroll,
+  (element) => {
+    if (element) element.scrollTop = element.scrollHeight;
+  },
+  { flush: "post" },
+);
+watch(sheetOpen, (open) => {
+  if (open && props.portrait) void refreshConfig();
 });
 function clampChatWidth(width: number) {
   return Math.round(Math.min(chatMaxWidth, Math.max(chatMinWidth, width)));
@@ -438,248 +455,282 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <aside
-    ref="chatEl"
-    class="chat"
-    :class="{ collapsed: collapsed }"
-    aria-label="规划对话"
+  <component
+    :is="portrait ? AgentSheet : 'div'"
+    v-bind="
+      portrait
+        ? {
+            open: sheetOpen,
+            'onUpdate:open': (value: boolean) => (sheetOpen = value),
+          }
+        : { class: 'chat-sidebar-host' }
+    "
   >
-    <template v-if="collapsed">
-      <button
-        class="chat-expand"
-        aria-label="展开对话"
-        @click="emit('update:collapsed', false)"
-      >
-        <PanelRightClose :size="17" />
-      </button>
-      <span class="chat-rail-label"><Sparkles :size="15" />对话</span>
-    </template>
-    <template v-else>
-      <div
-        class="chat-resizer"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="调整对话区宽度"
-        title="拖动调整宽度，双击恢复默认"
-        tabindex="0"
-        @mousedown="startResize"
-        @dblclick="resetWidth"
-        @keydown="keyResize"
-      ></div>
-      <header class="chat-header">
-        <span><Sparkles :size="18" />一起，把事情理清楚</span>
-        <div class="row">
-          <button
-            class="icon-button"
-            aria-label="模型设置"
-            :disabled="running"
-            @click="settingsOpen = true"
-          >
-            <Settings :size="17" />
-          </button>
-          <button
-            class="icon-button"
-            aria-label="对话历史"
-            @click="history = true"
-          >
-            <History :size="17" /></button
-          ><button
-            class="icon-button"
-            aria-label="新建对话"
-            @click="newSession"
-          >
-            <Plus :size="18" />
-          </button>
-          <button
-            class="icon-button"
-            aria-label="收起对话"
-            @click="emit('update:collapsed', true)"
-          >
-            <PanelRightOpen :size="17" />
-          </button>
-        </div>
-      </header>
-      <div ref="scroll" class="chat-scroll" aria-live="polite">
-        <div v-if="!messages.length" class="chat-welcome">
-          <div class="chat-welcome-title">
-            <Sparkles :size="22" />
-            <h2>从一件想做的事开始</h2>
-          </div>
-          <p>说说目标、已有进展或卡住的地方，我们一起找出现在能做的第一步。</p>
-          <Button
-            v-if="!configured"
-            variant="outline"
-            @click="settingsOpen = true"
-            >配置模型后开始</Button
-          >
-        </div>
+    <aside
+      ref="chatEl"
+      class="chat"
+      :class="{ collapsed: collapsed }"
+      aria-label="规划对话"
+    >
+      <template v-if="collapsed && !portrait">
+        <button
+          class="chat-expand"
+          aria-label="展开对话"
+          @click="emit('update:collapsed', false)"
+        >
+          <PanelRightClose :size="17" />
+        </button>
+        <span class="chat-rail-label"><Sparkles :size="15" />对话</span>
+      </template>
+      <template v-else>
         <div
-          v-for="item in messages"
-          :key="item.id"
-          :class="['message', item.role]"
-        >
-          <p>{{ item.text }}</p>
-          <template
-            v-for="proposal in proposals.filter(
-              (p) => p.id === item.proposalId,
-            )"
-            :key="proposal.id"
+          v-if="!portrait"
+          class="chat-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整对话区宽度"
+          title="拖动调整宽度，双击恢复默认"
+          tabindex="0"
+          @mousedown="startResize"
+          @dblclick="resetWidth"
+          @keydown="keyResize"
+        ></div>
+        <header class="chat-header">
+          <span
+            ><Sparkles :size="18" />{{
+              portrait ? "Agent 对话" : "一起，把事情理清楚"
+            }}</span
           >
-            <section class="proposal">
-              <section
-                v-for="card in proposal.cards"
-                :key="card.id"
-                class="proposal-change"
-              >
-                <h3>{{ card.title }}</h3>
-                <p v-for="(summary, index) in cardSummaries(card)" :key="index">
-                  {{ summary }}
-                </p>
-                <p class="muted">{{ card.reason }}</p>
-                <span v-if="card.status === 'accepted'" class="change-status"
-                  >已接受</span
-                >
-                <span
-                  v-else-if="card.status === 'rejected'"
-                  class="change-status"
-                  >已拒绝</span
-                >
-                <p
-                  v-else-if="
-                    card.status === 'failed' || responseErrors.has(card.id)
-                  "
-                  class="error"
-                  role="alert"
-                >
-                  执行失败：{{
-                    card.failureReason ||
-                    responseErrors.get(card.id) ||
-                    "无法应用卡片。"
-                  }}
-                </p>
-                <div v-else class="row">
-                  <Button
-                    variant="outline"
-                    :disabled="respondingCards.has(card.id)"
-                    @click="resolve(proposal, card, true)"
-                    >接受</Button
-                  ><Button
-                    variant="ghost"
-                    :disabled="respondingCards.has(card.id)"
-                    @click="resolve(proposal, card, false)"
-                    >拒绝</Button
-                  >
-                </div>
-              </section>
-            </section>
-          </template>
-        </div>
-        <div v-if="submittedText" class="message user">
-          <p>{{ submittedText }}</p>
-        </div>
-        <div v-if="streamText" class="message assistant">
-          <p>{{ streamText }}</p>
-        </div>
-        <p v-if="running" class="muted" role="status">
-          {{ retryStatus || runStatus || "正在分析…" }}
-        </p>
-        <div v-if="runError" class="chat-error">
-          <p class="error" role="alert">{{ runError }}</p>
-          <Button
-            v-if="retryRequest"
-            variant="outline"
-            :disabled="running"
-            @click="sendReal(retryRequest, true)"
-          >
-            重试本轮
-          </Button>
-        </div>
-      </div>
-      <div class="chat-bottom">
-        <div class="presets">
-          <button :disabled="running" @click="draft = '帮我开始当前任务'">
-            帮我开始</button
-          ><button :disabled="running" @click="draft = '我有点卡住了'">
-            有点卡住</button
-          ><button :disabled="running" @click="draft = '请拆分当前任务'">
-            拆分任务</button
-          ><button
-            :disabled="running"
-            @click="
-              draft = `我现在${store.state.energy.value || '尚未说明能量'}，请结合任务重新分析今天的安排`
-            "
-          >
-            重新分析
-          </button>
-          <button :disabled="running || checkingToday" @click="optimizeToday">
-            一键优化
-          </button>
-        </div>
-        <p
-          v-if="emptyOptimization && !hasPendingToday"
-          class="optimization-note muted"
-          role="status"
-        >
-          今天没有待优化的安排或预计完成任务。
-        </p>
-        <form class="composer" @submit.prevent="send()">
-          <textarea
-            v-model="draft"
-            :disabled="running"
-            aria-label="和息序聊聊"
-            placeholder="说说想做的事，或此刻的感受…"
-            rows="3"
-            @keydown.ctrl.enter.prevent="send()"
-          />
-          <div class="composer-bottom">
-            <button type="button" class="context-link" @click="inspectContext">
-              查看当前上下文
-            </button>
-            <AgentContextDebug
-              v-if="contextDebug"
-              :key="sessionId"
-              :session-id="sessionId"
-            />
+          <div class="row">
             <button
-              v-if="running"
-              class="send"
-              type="button"
-              aria-label="取消生成"
-              @click="cancel"
+              class="icon-button"
+              aria-label="模型设置"
+              :disabled="running"
+              @click="settingsOpen = true"
             >
-              <Square :size="16" /></button
+              <Settings :size="17" />
+            </button>
+            <button
+              class="icon-button"
+              aria-label="对话历史"
+              @click="history = true"
+            >
+              <History :size="17" /></button
             ><button
-              v-else
-              class="send"
-              type="submit"
-              aria-label="发送"
-              :disabled="!draft.trim()"
+              class="icon-button"
+              aria-label="新建对话"
+              @click="newSession"
             >
-              <Send :size="16" />
+              <Plus :size="18" />
+            </button>
+            <button
+              class="icon-button"
+              :aria-label="portrait ? '关闭对话' : '收起对话'"
+              :title="portrait ? '关闭对话' : '收起对话'"
+              @click="emit('update:collapsed', true)"
+            >
+              <X v-if="portrait" :size="20" />
+              <PanelRightOpen v-else :size="17" />
             </button>
           </div>
-        </form>
-        <div class="chat-footer">
-          <span>Ctrl + Enter 发送</span>
+        </header>
+        <div ref="scroll" class="chat-scroll" aria-live="polite">
+          <div v-if="!messages.length" class="chat-welcome">
+            <div class="chat-welcome-title">
+              <Sparkles :size="22" />
+              <h2>从一件想做的事开始</h2>
+            </div>
+            <p>
+              说说目标、已有进展或卡住的地方，我们一起找出现在能做的第一步。
+            </p>
+            <Button
+              v-if="!configured"
+              variant="outline"
+              @click="settingsOpen = true"
+              >配置模型后开始</Button
+            >
+          </div>
+          <div
+            v-for="item in messages"
+            :key="item.id"
+            :class="['message', item.role]"
+          >
+            <p>{{ item.text }}</p>
+            <template
+              v-for="proposal in proposals.filter(
+                (p) => p.id === item.proposalId,
+              )"
+              :key="proposal.id"
+            >
+              <section class="proposal">
+                <section
+                  v-for="card in proposal.cards"
+                  :key="card.id"
+                  class="proposal-change"
+                >
+                  <h3>{{ card.title }}</h3>
+                  <p
+                    v-for="(summary, index) in cardSummaries(card)"
+                    :key="index"
+                  >
+                    {{ summary }}
+                  </p>
+                  <p class="muted">{{ card.reason }}</p>
+                  <span v-if="card.status === 'accepted'" class="change-status"
+                    >已接受</span
+                  >
+                  <span
+                    v-else-if="card.status === 'rejected'"
+                    class="change-status"
+                    >已拒绝</span
+                  >
+                  <p
+                    v-else-if="
+                      card.status === 'failed' || responseErrors.has(card.id)
+                    "
+                    class="error"
+                    role="alert"
+                  >
+                    执行失败：{{
+                      card.failureReason ||
+                      responseErrors.get(card.id) ||
+                      "无法应用卡片。"
+                    }}
+                  </p>
+                  <div v-else class="row">
+                    <Button
+                      variant="outline"
+                      :disabled="respondingCards.has(card.id)"
+                      @click="resolve(proposal, card, true)"
+                      >接受</Button
+                    ><Button
+                      variant="ghost"
+                      :disabled="respondingCards.has(card.id)"
+                      @click="resolve(proposal, card, false)"
+                      >拒绝</Button
+                    >
+                  </div>
+                </section>
+              </section>
+            </template>
+          </div>
+          <div v-if="submittedText" class="message user">
+            <p>{{ submittedText }}</p>
+          </div>
+          <div v-if="streamText" class="message assistant">
+            <p>{{ streamText }}</p>
+          </div>
+          <p v-if="running" class="muted" role="status">
+            {{ retryStatus || runStatus || "正在分析…" }}
+          </p>
+          <div v-if="runError" class="chat-error">
+            <p class="error" role="alert">{{ runError }}</p>
+            <Button
+              v-if="retryRequest"
+              variant="outline"
+              :disabled="running"
+              @click="sendReal(retryRequest, true)"
+            >
+              重试本轮
+            </Button>
+          </div>
         </div>
-      </div>
-      <ChatHistory
-        v-model:open="history"
-        :running="running"
-        @select="switchSession"
-      />
-      <Modal
-        v-model:open="contextOpen"
-        title="当前上下文预览"
-        description="按当前数据组装。发送消息时会重新读取最新状态。"
-      >
-        <pre class="context-preview">{{ contextText }}</pre>
-      </Modal>
-      <ModelSettings v-model:open="settingsOpen" @configured="refreshConfig" />
-    </template>
-  </aside>
+        <div class="chat-bottom">
+          <div class="presets">
+            <button :disabled="running" @click="draft = '帮我开始当前任务'">
+              帮我开始</button
+            ><button :disabled="running" @click="draft = '我有点卡住了'">
+              有点卡住</button
+            ><button :disabled="running" @click="draft = '请拆分当前任务'">
+              拆分任务</button
+            ><button
+              :disabled="running"
+              @click="
+                draft = `我现在${store.state.energy.value || '尚未说明能量'}，请结合任务重新分析今天的安排`
+              "
+            >
+              重新分析
+            </button>
+            <button :disabled="running || checkingToday" @click="optimizeToday">
+              一键优化
+            </button>
+          </div>
+          <p
+            v-if="emptyOptimization && !hasPendingToday"
+            class="optimization-note muted"
+            role="status"
+          >
+            今天没有待优化的安排或预计完成任务。
+          </p>
+          <form class="composer" @submit.prevent="send()">
+            <textarea
+              v-model="draft"
+              :disabled="running"
+              aria-label="和息序聊聊"
+              placeholder="说说想做的事，或此刻的感受…"
+              :rows="portrait ? 2 : 3"
+              @keydown.ctrl.enter.prevent="send()"
+            />
+            <div class="composer-bottom">
+              <button
+                type="button"
+                class="context-link"
+                @click="inspectContext"
+              >
+                查看当前上下文
+              </button>
+              <AgentContextDebug
+                v-if="contextDebug"
+                :key="sessionId"
+                :session-id="sessionId"
+              />
+              <button
+                v-if="running"
+                class="send"
+                type="button"
+                aria-label="取消生成"
+                @click="cancel"
+              >
+                <Square :size="16" /></button
+              ><button
+                v-else
+                class="send"
+                type="submit"
+                aria-label="发送"
+                :disabled="!draft.trim()"
+              >
+                <Send :size="16" />
+              </button>
+            </div>
+          </form>
+          <div v-if="!portrait" class="chat-footer">
+            <span>Ctrl + Enter 发送</span>
+          </div>
+        </div>
+        <ChatHistory
+          v-model:open="history"
+          :running="running"
+          @select="switchSession"
+        />
+        <Modal
+          v-model:open="contextOpen"
+          title="当前上下文预览"
+          description="按当前数据组装。发送消息时会重新读取最新状态。"
+        >
+          <pre class="context-preview">{{ contextText }}</pre>
+        </Modal>
+        <ModelSettings
+          v-model:open="settingsOpen"
+          @configured="refreshConfig"
+        />
+      </template>
+    </aside>
+  </component>
 </template>
 <style scoped>
+.chat-sidebar-host {
+  display: contents;
+}
 .chat-error {
   display: grid;
   justify-items: start;

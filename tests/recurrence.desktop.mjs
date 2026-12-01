@@ -9,7 +9,7 @@ let page;
 const errors = [];
 async function launch() {
   app = await electron.launch({
-    args: ["."],
+    args: [".", "--landscape"],
     env: { ...process.env, XIXU_DATA_DIR: dataDir, XIXU_API_KEY: "" },
   });
   page = await app.firstWindow();

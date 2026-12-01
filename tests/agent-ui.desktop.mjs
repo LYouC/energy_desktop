@@ -14,10 +14,22 @@ const app = await electron.launch({
 const page = await app.firstWindow();
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
+const launcher = page.getByRole("button", { name: "打开 Agent 对话" });
+const closeChat = page.getByRole("button", { name: "关闭对话" });
 try {
+  await launcher.click();
   await page.getByLabel("和息序聊聊").fill("帮我推进报告");
+  const sessionBeforeClose = (await page.evaluate(() => window.desktop.load()))
+    .activeSessionId;
+  await closeChat.click();
+  await expect(launcher).toBeFocused();
+  await launcher.click();
+  await expect(page.getByLabel("和息序聊聊")).toHaveValue("帮我推进报告");
+  expect(
+    (await page.evaluate(() => window.desktop.load())).activeSessionId,
+  ).toBe(sessionBeforeClose);
   await page.getByRole("button", { name: "发送", exact: true }).click();
-  const dialog = page.getByRole("dialog");
+  const dialog = page.locator(".modal-content");
   await expect(dialog).toContainText("模型设置");
   expect(
     (await page.evaluate(() => window.desktop.load())).messages,
@@ -85,6 +97,13 @@ try {
     "可以先整理报告提纲。",
   );
   await expect(page.getByLabel("和息序聊聊")).toBeDisabled();
+  await closeChat.click();
+  await expect(page.getByRole("dialog", { name: "Agent 对话" })).toHaveCount(0);
+  await launcher.click();
+  await expect(page.locator(".message.assistant")).toContainText(
+    "可以先整理报告提纲。",
+  );
+  await expect(page.getByRole("button", { name: "取消生成" })).toBeVisible();
   await page.getByRole("button", { name: "取消生成", exact: true }).click();
   await expect(page.getByLabel("和息序聊聊")).toBeEnabled();
   await expect(page.locator(".message.assistant")).toHaveCount(0);
@@ -201,6 +220,7 @@ try {
     });
   });
   await page.reload();
+  await launcher.click();
   const card = page.locator(".proposal-change");
   await expect(card).toHaveCount(1);
   await expect(card.getByText("待接受", { exact: true })).toHaveCount(0);
@@ -268,6 +288,7 @@ try {
     });
   });
   await page.reload();
+  await launcher.click();
   const obsoleteCard = page.locator(".proposal-change").last();
   await obsoleteCard.getByRole("button", { name: "接受", exact: true }).click();
   await expect(obsoleteCard.getByRole("alert")).toHaveText(
@@ -275,6 +296,7 @@ try {
   );
   await expect(obsoleteCard.getByRole("button")).toHaveCount(0);
   await page.reload();
+  await launcher.click();
   await expect(obsoleteCard.getByRole("alert")).toHaveText(
     "执行失败：任务已被删除。",
   );
@@ -289,6 +311,7 @@ try {
     }
   });
   await page.reload();
+  await launcher.click();
   await page.getByRole("button", { name: "对话历史", exact: true }).click();
   await dialog.getByLabel("每页对话数").selectOption("5");
   await expect(dialog.getByRole("listitem")).toHaveCount(5);

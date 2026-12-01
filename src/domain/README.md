@@ -30,7 +30,7 @@
 
 `saveTask.progress` 在同一命令中保存未拆分任务的手动档位。普通任务的中间档保存在任务上，重复任务的档位按应做日期保存。启用和权重由每个任务配置。新增、删除和移动子任务时，从当前直接子任务重新汇总。
 
-`unscheduledTasksDue` 查询预计今天完成的未安排待办。`completedUnscheduledTasksDue` 使用同一套未安排一次性任务范围，按预计日期和整体完成状态查询今日完成区的补充任务。
+竖屏今日页使用 `unplannedTasksOnDate` 查询日期范围覆盖当天的未安排一次性任务，按完成状态分入近期和已完成。仅有一个预计日期时按单日匹配。`unscheduledTasksDue` 和 `completedUnscheduledTasksDue` 按预计完成日匹配，供 Agent 与横版预计完成区按需读取。
 
 拆分建议可用子项的 `todayScope` 指定当天安排范围。整张调整卡接受后才创建子任务及安排。子任务按卡片日期安排。
 
