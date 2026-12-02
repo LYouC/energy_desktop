@@ -10,7 +10,10 @@ import {
   weekdays,
 } from "../lib/recurrence";
 import { nextRecurrenceDate } from "../../domain/recurrence";
-import { taskProgressReader } from "../../domain/progress";
+import {
+  equalChildWeightPercent,
+  taskProgressReader,
+} from "../../domain/progress";
 import {
   newTask,
   statusLabels,
@@ -29,6 +32,31 @@ const emit = defineEmits<{
 }>();
 const store = useWorkspace();
 const draft = ref<Task>(JSON.parse(JSON.stringify(props.task)));
+const weightInput = ref(props.task.progressWeight?.toString() ?? "");
+const weightPlaceholder = computed(() => {
+  if (!draft.value.parentId) return "";
+  const siblings = store.state.tasks.filter(
+    (task) =>
+      task.parentId === draft.value.parentId && task.id !== draft.value.id,
+  );
+  try {
+    const percent = equalChildWeightPercent([
+      ...siblings,
+      { progressWeight: null },
+    ]);
+    return `平均分配 ${(percent / 100).toFixed(2)}`;
+  } catch {
+    return "平均分配";
+  }
+});
+function changeParent() {
+  error.value = "";
+  selectedProgress.value = undefined;
+  weightInput.value =
+    draft.value.parentId === props.task.parentId
+      ? (props.task.progressWeight?.toString() ?? "")
+      : "";
+}
 const rule = props.task.recurrence;
 const savedRecurrence = computed(() => store.recurrences.get(props.task.id));
 const stopped = computed(
@@ -95,7 +123,7 @@ const repeatPreview = computed(() => {
   if (draft.value.parentId)
     return parentRecurrence.value
       ? `随所属任务重复 · ${recurrenceLabel(parentRecurrence.value.rule)}`
-      : "随所属任务 · 不重复";
+      : "";
   if (ruleError.value) return ruleError.value;
   if (stopped.value) return "已停止重复";
   const result = recurrenceRuleSchema.safeParse(recurrence.value);
@@ -142,8 +170,20 @@ const readProgress = computed(() =>
 const progress = computed(() =>
   readProgress.value(savedTask.value ?? draft.value),
 );
+const showProgress = computed(
+  () =>
+    progress.value.automatic ||
+    Boolean(draft.value.parentId) ||
+    draft.value.progressEnabled,
+);
+const canToggleProgress = computed(
+  () => !draft.value.parentId && !progress.value.automatic,
+);
 const sameProgressScope = computed(
-  () => !ruleChanged.value && draft.value.parentId === props.task.parentId,
+  () =>
+    !ruleChanged.value &&
+    (draft.value.parentId === props.task.parentId ||
+      (!existing.value && !effectiveRule.value)),
 );
 const canChooseStage = computed(
   () =>
@@ -167,15 +207,13 @@ const displayedStage = computed(() => {
         : progress.value.stage;
   return progress.value.stage;
 });
-const displayedProgress = computed(() =>
-  progress.value.automatic
-    ? progress.value
-    : {
-        ...progress.value,
-        stage: displayedStage.value,
-        percent: displayedStage.value * 25,
-      },
-);
+const displayedProgress = computed(() => ({
+  ...progress.value,
+  visible: showProgress.value,
+  ...(progress.value.automatic
+    ? {}
+    : { stage: displayedStage.value, percent: displayedStage.value * 25 }),
+}));
 function chooseStage(event: Event) {
   selectedProgress.value = {
     stage: Number((event.target as HTMLSelectElement).value) as ProgressStage,
@@ -225,14 +263,24 @@ async function save(addChild = false) {
     error.value = ruleError.value;
     return;
   }
+  const weight = draft.value.parentId ? weightInput.value.trim() : "";
+  if (weight && (!/^0?\.\d{1,2}$/.test(weight) || Number(weight) === 0)) {
+    error.value = "请输入 0.01 到 0.99 之间、最多两位小数的权重。";
+    return;
+  }
   busy.value = true;
   error.value = "";
   try {
     await store.dispatch({
       type: "saveTask",
-      task: { ...draft.value, recurrence: recurrence.value },
+      task: {
+        ...draft.value,
+        ...(draft.value.parentId ? { startDate: "", expectedDate: "" } : {}),
+        progressWeight: weight ? Number(weight) : null,
+        recurrence: recurrence.value,
+      },
       ...(selectedProgress.value &&
-      draft.value.progressEnabled &&
+      showProgress.value &&
       !progress.value.automatic &&
       sameProgressScope.value
         ? { progress: selectedProgress.value }
@@ -337,7 +385,7 @@ async function toggleRecurrence() {
           </select>
         </label>
       </div>
-      <div v-if="!effectiveRule" class="form-grid">
+      <div v-if="!draft.parentId && !effectiveRule" class="form-grid">
         <label
           >预计开始日期<input v-model="draft.startDate" type="date"
         /></label>
@@ -384,29 +432,30 @@ async function toggleRecurrence() {
           placeholder="需要时补充目标、要求、背景或当前进展"
         />
       </label>
-      <label
-        >所属任务<select
-          v-model="draft.parentId"
-          @change="selectedProgress = undefined"
-        >
-          <option :value="null">独立任务</option>
-          <option v-for="task in parentOptions" :key="task.id" :value="task.id">
-            {{ task.title }}
-          </option>
-        </select></label
-      >
-      <label v-if="draft.parentId">
-        进度权重
-        <input
-          v-model.number="draft.progressWeight"
-          type="number"
-          :min="Number.MIN_VALUE"
-          step="any"
-          required
-        />
-      </label>
-      <section class="form-section">
-        <label class="progress-toggle">
+      <div :class="{ 'form-grid': draft.parentId || canToggleProgress }">
+        <label>
+          所属任务
+          <select v-model="draft.parentId" @change="changeParent">
+            <option :value="null">独立任务</option>
+            <option
+              v-for="task in parentOptions"
+              :key="task.id"
+              :value="task.id"
+            >
+              {{ task.title }}
+            </option>
+          </select>
+        </label>
+        <label v-if="draft.parentId">
+          进度权重
+          <input
+            v-model="weightInput"
+            inputmode="decimal"
+            :placeholder="weightPlaceholder"
+            @input="error = ''"
+          />
+        </label>
+        <label v-else-if="canToggleProgress" class="progress-toggle">
           <input
             v-model="draft.progressEnabled"
             type="checkbox"
@@ -414,11 +463,16 @@ async function toggleRecurrence() {
           />
           启用进度条
         </label>
+      </div>
+      <section
+        v-if="savedRecurrence || (showProgress && sameProgressScope)"
+        class="form-section"
+      >
         <p v-if="savedRecurrence && progress.roundDate" class="muted">
           应做日期
           <time :datetime="progress.roundDate">{{ progress.roundDate }}</time>
         </p>
-        <template v-if="draft.progressEnabled && sameProgressScope">
+        <template v-if="showProgress && sameProgressScope">
           <TaskProgressBar :progress="displayedProgress" />
           <label v-if="!progress.automatic && canChooseStage">
             进度档位
@@ -503,10 +557,7 @@ async function toggleRecurrence() {
           @click="emit('edit', child.task)"
         >
           {{ child.label }} · {{ child.task.title }}
-          <TaskProgressBar
-            v-if="child.task.progressEnabled"
-            :progress="child.progress"
-          />
+          <TaskProgressBar :progress="child.progress" />
         </button>
         <Button
           type="button"

@@ -6,6 +6,27 @@ import {
   taskAncestorIds,
 } from "./recurrence";
 
+const maxChildWeightPercent = 99;
+
+function childWeightPercent(weight: number) {
+  return Math.round(weight * 100);
+}
+
+export function equalChildWeightPercent(
+  siblings: readonly Pick<Task, "progressWeight">[],
+) {
+  let custom = 0;
+  let automatic = 0;
+  for (const { progressWeight } of siblings) {
+    if (progressWeight === null) automatic++;
+    else custom += childWeightPercent(progressWeight);
+  }
+  const remaining = maxChildWeightPercent - custom;
+  if (remaining < automatic)
+    throw new Error("子任务的权重合计须小于 1.00，平均分配项每项至少为 0.01。");
+  return automatic ? Math.floor(remaining / automatic) : 0;
+}
+
 export function taskProgressReader(state: State, today: string) {
   const tasks = new Map(state.tasks.map((task) => [task.id, task]));
   const children = new Map<string, Task[]>();
@@ -53,6 +74,7 @@ export function taskProgressReader(state: State, today: string) {
     const done = stage === 4;
     const directChildren = children.get(task.id) ?? [];
     const automatic = directChildren.length > 0;
+    const visible = automatic || Boolean(task.parentId) || task.progressEnabled;
     const completedChildren = directChildren.filter(
       (child) => stageFor(child) === 4,
     );
@@ -60,17 +82,15 @@ export function taskProgressReader(state: State, today: string) {
       automatic && completedChildren.length === directChildren.length;
     let percent = stage * 25;
     if (automatic && !done) {
-      const largest = directChildren.reduce(
-        (max, child) => Math.max(max, child.progressWeight),
+      const equal = equalChildWeightPercent(directChildren);
+      percent = completedChildren.reduce(
+        (total, { progressWeight }) =>
+          total +
+          (progressWeight === null
+            ? equal
+            : childWeightPercent(progressWeight)),
         0,
       );
-      const sum = (items: Task[]) =>
-        items.reduce(
-          (total, { progressWeight }) => total + progressWeight / largest,
-          0,
-        );
-      const share = (99 * sum(completedChildren)) / sum(directChildren);
-      percent = allChildrenDone ? 99 : Math.round(share * 100) / 100;
     }
     const ancestorDone = taskAncestorIds(tasks, task.id).some((id) => {
       const ancestor = tasks.get(id);
@@ -91,6 +111,7 @@ export function taskProgressReader(state: State, today: string) {
       stage,
       done,
       automatic,
+      visible,
       allChildrenDone,
       percent,
       roundDate,

@@ -481,8 +481,9 @@ body {
   margin-top: 8px;
 }
 .detail-form .progress-toggle {
+  align-self: end;
   flex-direction: row;
-  min-height: 32px;
+  min-height: 40px;
 }
 .detail-form .progress-toggle input {
   min-width: 16px;

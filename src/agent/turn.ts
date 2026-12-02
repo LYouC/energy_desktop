@@ -14,7 +14,11 @@ import {
   type Command,
   type Task,
 } from "../domain/model";
-import { applyCommand, checkRecurringTaskPatch } from "../domain/operations";
+import {
+  applyCommand,
+  checkChildTaskDates,
+  checkRecurringTaskPatch,
+} from "../domain/operations";
 import {
   effectiveRecurrences,
   findOccurrence,
@@ -42,7 +46,7 @@ const recurrence = recurrenceRuleSchema.describe(
 const agentTaskPatchSchema = taskPatchSchema
   .strict()
   .describe(
-    "仅填写要修改的名称、状态、预计开始startDate、预计完成expectedDate、说明description、所属任务parentId。日期为YYYY-MM-DD或空字符串，未知可省略。说明为完整新文本，保留仍有效的目标、事实、硬截止和停点。系统维护id/version/updatedAt。",
+    "仅填写要修改的名称、状态、预计开始startDate、预计完成expectedDate、说明description、所属任务parentId。预计日期仅用于顶层一次性任务，日期为YYYY-MM-DD或空字符串，未知可省略。说明为完整新文本，保留仍有效的目标、事实、硬截止和停点。系统维护id/version/updatedAt。",
   );
 
 const arrangementTargetSchema = z
@@ -207,6 +211,8 @@ function buildAdjustmentChanges(
   patch: NonNullable<TaskAdjustment["patch"]>,
   today: string,
 ): Change[] {
+  if (patch.parentId === undefined ? task.parentId : patch.parentId)
+    checkChildTaskDates(patch);
   if (effectiveRecurrences(state.tasks).get(task.id)) {
     if (action.arrangements)
       throw new Error("请通过规则或当前轮次调整重复任务。");

@@ -68,7 +68,7 @@ try {
           status: "todo",
           importance: null,
           progressEnabled: false,
-          progressWeight: 1,
+          progressWeight: null,
           progressStage: 0,
           version: 0,
           updatedAt: new Date().toISOString(),

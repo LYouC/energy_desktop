@@ -112,14 +112,13 @@ for (const repeating of [false, true]) {
     const f = fixture();
     const date = repeating ? monday : undefined;
     f.add("父", null, {
-      progressEnabled: true,
       ...(repeating && { recurrence: { type: "daily" } }),
     });
-    f.stage("父", 2, date);
     f.add("甲", "父");
     f.add("乙", "父");
     f.add("丙", "父");
     f.add("孙", "甲");
+    assert.equal(f.read("父").visible, true);
     f.done("孙", true, date);
     assert.equal(f.read("甲").percent, 99);
     assert.equal(f.read("父").percent, 0);
@@ -132,11 +131,18 @@ for (const repeating of [false, true]) {
     f.done("甲", false, date);
     f.done("乙", false, date);
     f.stage("乙", 2, date);
-    f.save("乙", { progressWeight: 2 });
-    f.save("丙", { progressWeight: 3 });
-    assert.equal(f.read("父").percent, 49.5);
+    f.save("乙", { progressWeight: 0.2 });
+    f.save("丙", { progressWeight: 0.35 });
+    assert.equal(f.read("父").percent, 35);
     assert.equal(f.read("乙").stage, 2);
     assert.throws(() => f.save("丙", { progressWeight: 0 }));
+    assert.throws(() => f.save("丙", { progressWeight: 0.351 }));
+    assert.throws(() => f.save("丙", { progressWeight: 0.8 }), /权重合计/);
+    f.save("甲", { progressWeight: 0.15 });
+    f.done("甲", true, date);
+    f.done("乙", true, date);
+    assert.equal(f.read("父").percent, 70);
+    assert.equal(f.read("父").done, false);
     f.done("父", true, date);
     assert.equal(f.read("父").percent, 100);
     f.add("后来新增", "甲", { progressEnabled: true });
@@ -146,8 +152,8 @@ for (const repeating of [false, true]) {
     f.done("父", false, date);
     for (const id of ["父", "甲", "乙", "丙", "孙", "后来新增"])
       assert.equal(f.read(id).percent, 0);
-    assert.equal(f.task("乙").progressEnabled, true);
-    assert.equal(f.task("丙").progressWeight, 3);
+    assert.equal(f.task("乙").progressEnabled, false);
+    assert.equal(f.task("丙").progressWeight, 0.35);
     f.execute({ type: "deleteTask", id: "甲" });
     f.execute({ type: "deleteTask", id: "乙" });
     f.save("丙", { parentId: null });
@@ -164,7 +170,7 @@ test("重复轮跳过、改规则及停止后恢复同一应做日期的进度",
   f.done("子", true, monday);
   f.stage("手动", 2, monday);
   const assertProgress = () => {
-    assert.equal(f.read("父").percent, 49.5);
+    assert.equal(f.read("父").percent, 49);
     assert.equal(f.read("手动").stage, 2);
     assert.equal(
       f.state.arrangements.find(({ taskId }) => taskId === "子")?.done,
@@ -204,7 +210,6 @@ test("SQLite 重启后保留周一部分进度，周二补勾与撤销只操作�
   const children = ["甲", "乙", "丙"].map((title) => ({
     ...newTask(parent.id),
     title,
-    progressEnabled: true,
   }));
   for (const task of [parent, ...children]) execute({ type: "saveTask", task });
   const mark = (taskId: string, done = true) =>

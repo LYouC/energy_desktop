@@ -53,7 +53,7 @@ SiliconFlow 使用已验证的 `enable_thinking:false` 工具调用配置。服�
 
 `turn.ts` 定义这些动作。模型根据对话判断授权范围，应用校验结构、对象、版本和业务一致性。一条 `adjustTask` 计算一份差异，已授权时整份应用，待确认时带一句理由生成一张卡，差异以本轮已授权动作执行后的状态为基准。目标值已满足时，回执列出无需修改的任务。会话上下文在 `pendingProposals` 中提供已有卡，模型用 `resolve` 的 `proposalId` 与 `cardIds` 引用。
 
-创建和修改的 patch 及会话 taskDraft 使用 `title/status/startDate/expectedDate/description/parentId`，工具回执与草稿展示同步返回预计日期和说明。`split.children` 支持名称、说明、状态和预计日期，父任务由 split.taskId 确定。`createTask.ref` 可供同批动作的 taskId 和 patch.parentId 引用。模型工具拒绝未知字段，供同一循环修正。上下文和 `readTask` 提供用户标注的 `importance`，供规划时参考。标注由任务编辑器写入。
+创建和修改的 patch 及会话 taskDraft 使用 `title/status/startDate/expectedDate/description/parentId`，预计日期由顶层一次性任务维护。工具回执与草稿展示同步返回预计日期和说明。`split.children` 支持名称、说明和状态，父任务由 split.taskId 确定。`createTask.ref` 可供同批动作的 taskId 和 patch.parentId 引用。模型工具拒绝未知字段，供同一循环修正。上下文和 `readTask` 提供用户标注的 `importance`，供规划时参考。标注由任务编辑器写入。
 
 信息收集由通用提示词指导。优先提炼已有对话，自主概括标题和说明，按明确反馈判断状态。关键未知信息有价值时简短询问，用户跳过或信息足够时及时创建。预计起止日期独立于每日安排，明确安排通过 adjustTask 执行。硬截止、具体钟点、背景与停点按需写入说明，`adjustTask.patch.description` 应合并仍有效的内容后提交完整文本。任务优先级可在分析时判断。
 

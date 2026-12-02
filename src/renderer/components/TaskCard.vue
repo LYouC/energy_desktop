@@ -212,7 +212,7 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
       </span>
       <small v-if="showScope">{{ arrangement.scope }}</small>
       <TaskProgressBar
-        v-if="task?.progressEnabled"
+        v-if="task"
         :progress="
           readProgress(
             task,
@@ -291,7 +291,7 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
           >
         </div>
         <TaskProgressBar
-          v-if="task?.progressEnabled"
+          v-if="task"
           :progress="
             readProgress(
               task,
@@ -419,7 +419,7 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
                 child.item.scope
               }}</small>
               <TaskProgressBar
-                v-if="child.item.task?.progressEnabled"
+                v-if="child.item.task"
                 :progress="
                   readProgress(
                     child.item.task,
@@ -496,10 +496,7 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
               >
                 {{ child.title }}
               </button>
-              <TaskProgressBar
-                v-if="child.task.progressEnabled"
-                :progress="readProgress(child.task)"
-              />
+              <TaskProgressBar :progress="readProgress(child.task)" />
             </div>
             <small>{{
               taskStatusLabel(

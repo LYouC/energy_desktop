@@ -125,12 +125,15 @@ test("安排到今天以提交时的本地日期为准，重复点击保留原�
 test("A22 所有任务可安排未来子任务，保留原日程、预计日期和今天的顺序", () => {
   const date = "2026-11-24";
   const future = "2026-11-25";
-  const parent = { ...newTask(), title: "准备早餐" };
+  const parent = {
+    ...newTask(),
+    title: "准备早餐",
+    startDate: future,
+    expectedDate: future,
+  };
   const task = {
     ...newTask(parent.id),
     title: "吃牛奶",
-    startDate: future,
-    expectedDate: future,
   };
   const repeating = {
     ...newTask(),
@@ -178,7 +181,7 @@ test("A22 所有任务可安排未来子任务，保留原日程、预计日期�
     ...state.arrangements,
     { taskId: task.id, date, scope: task.title, done: false },
   ]);
-  const updated = next.tasks.find(({ id }) => id === task.id);
+  const updated = next.tasks.find(({ id }) => id === parent.id);
   assert.equal(updated?.startDate, future);
   assert.equal(updated?.expectedDate, future);
   const completed = applyCommand(
@@ -199,7 +202,7 @@ test("仍有当天移除记录的子任务不会从今日或所有任务入口�
     title: "每日计划",
     recurrence: { type: "daily" as const },
   };
-  const task = { ...newTask(parent.id), title: "复习", expectedDate: date };
+  const task = { ...newTask(parent.id), title: "复习" };
   let state = applyCommand(
     emptyState(),
     { type: "saveTask", task: parent },
@@ -230,7 +233,7 @@ test("仍有当天移除记录的子任务不会从今日或所有任务入口�
 test("A21 整体完成覆盖各层一次性子任务及后来新增的子任务", () => {
   const date = "2026-11-23";
   const parent = { ...newTask(), title: "准备行程" };
-  const child = { ...newTask(parent.id), title: "订票", expectedDate: date };
+  const child = { ...newTask(parent.id), title: "订票" };
   const grandchild = { ...newTask(child.id), title: "核对目的地" };
   const repeat = {
     ...newTask(),
@@ -300,6 +303,38 @@ test("A21 整体完成覆盖各层一次性子任务及后来新增的子任务"
     ["todo", "todo", "todo", "todo"],
   );
   assert.deepEqual(restored.arrangements, state.arrangements);
+});
+
+test("独立任务转为子任务时清除预计日期，之后不能单独设置", () => {
+  const date = "2026-11-23";
+  const parent = { ...newTask(), title: "旅行计划" };
+  const root = {
+    ...newTask(),
+    title: "核对证件",
+    startDate: date,
+    expectedDate: date,
+  };
+  const state = [parent, root].reduce(
+    (current, task) => applyCommand(current, { type: "saveTask", task }, date),
+    emptyState(),
+  );
+  const nested = applyCommand(
+    state,
+    { type: "saveTask", task: { ...state.tasks[1], parentId: parent.id } },
+    date,
+  );
+  const child = nested.tasks[1];
+  assert.equal(child.startDate, "");
+  assert.equal(child.expectedDate, "");
+  assert.throws(
+    () =>
+      applyCommand(
+        nested,
+        { type: "saveTask", task: { ...child, expectedDate: date } },
+        date,
+      ),
+    /请在顶层任务设置预计起止日期/,
+  );
 });
 
 test("普通任务继承未来重复后，移除与新规则冲突的今日安排", () => {

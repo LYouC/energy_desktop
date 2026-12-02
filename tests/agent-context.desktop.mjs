@@ -124,7 +124,7 @@ try {
         parentId: null,
         importance: null,
         progressEnabled: false,
-        progressWeight: 1,
+        progressWeight: null,
         progressStage: 0,
         updatedAt: now.toISOString(),
       },

@@ -28,7 +28,7 @@ import {
   synchronizeRecurrence,
   taskAncestorIds,
 } from "./recurrence";
-import { taskProgressReader } from "./progress";
+import { equalChildWeightPercent, taskProgressReader } from "./progress";
 import { z } from "zod";
 
 function findTask(state: State, id: string) {
@@ -150,6 +150,14 @@ export function checkRecurringTaskPatch(
     throw new Error("重复任务按轮次记录完成，请操作当前轮次。");
 }
 
+export function checkChildTaskDates(patch: {
+  startDate?: string;
+  expectedDate?: string;
+}) {
+  if (patch.startDate || patch.expectedDate)
+    throw new Error("请在顶层任务设置预计起止日期。");
+}
+
 function checkRecurrence(task: Task, old: Task | undefined, date: string) {
   const rule = task.recurrence;
   if (task.parentId && rule) throw new Error("子任务沿用父任务的重复规则。");
@@ -269,10 +277,10 @@ function setTaskProgress(
   now: string,
 ) {
   if (
-    !task.progressEnabled ||
+    (!task.parentId && !task.progressEnabled) ||
     state.tasks.some(({ parentId }) => parentId === task.id)
   )
-    throw new Error("只有启用了进度条且没有子任务的任务可以手动选择档位。");
+    throw new Error("只有显示进度且未拆分的任务可以手动选择档位。");
   const repeat = effectiveRecurrences(state.tasks).get(task.id);
   if (!repeat) {
     if (due) throw new Error("任务已变化，请重新打开详情。");
@@ -430,6 +438,27 @@ function saveTask(state: State, input: Task, date: string, now: string) {
     version: (old?.version ?? 0) + 1,
     updatedAt: now,
   };
+  if (task.parentId) {
+    if (
+      old &&
+      !old.parentId &&
+      task.startDate === old.startDate &&
+      task.expectedDate === old.expectedDate
+    ) {
+      task.startDate = "";
+      task.expectedDate = "";
+    }
+    checkChildTaskDates(task);
+    task.progressEnabled = false;
+    equalChildWeightPercent([
+      ...state.tasks.filter(
+        (other) => other.parentId === task.parentId && other.id !== task.id,
+      ),
+      task,
+    ]);
+  } else {
+    task.progressWeight = null;
+  }
   checkDates(task);
   const ruleChanged = old
     ? old.parentId !== task.parentId ||
@@ -1007,6 +1036,12 @@ export function applyCommand(
           if (!change.patch) throw new Error("任务修改内容缺失。");
           const task = findTask(state, change.taskId);
           if (recurrences.get(task.id)) checkRecurringTaskPatch(change.patch);
+          if (
+            change.patch.parentId === undefined
+              ? task.parentId
+              : change.patch.parentId
+          )
+            checkChildTaskDates(change.patch);
           saveTask(
             state,
             {

@@ -16,22 +16,32 @@ async function launch() {
   await expect(page.getByRole("heading", { name: "今日任务" })).toBeVisible();
   return { app, page };
 }
+async function expectProgressBesideParent(detail) {
+  const parent = await detail.getByLabel("所属任务").boundingBox();
+  const toggle = await detail
+    .getByRole("checkbox", { name: "启用进度条" })
+    .boundingBox();
+  expect(toggle.x).toBeGreaterThan(parent.x + parent.width);
+  expect(toggle.y + toggle.height / 2).toBeCloseTo(
+    parent.y + parent.height / 2,
+  );
+}
 let { app, page } = await launch();
 try {
   await page.emulateMedia({ colorScheme: "light" });
-  const [invalidEnd, parentStart, childStart, childEnd, parentEnd] =
-    await page.evaluate(() =>
-      [-5, -4, -3, -2, -1].map((offset) => {
-        const date = new Date();
-        date.setDate(date.getDate() + offset);
-        return date.toLocaleDateString("sv-SE");
-      }),
-    );
+  const [invalidEnd, parentStart, parentEnd] = await page.evaluate(() =>
+    [-5, -4, -1].map((offset) => {
+      const date = new Date();
+      date.setDate(date.getDate() + offset);
+      return date.toLocaleDateString("sv-SE");
+    }),
+  );
   await page
     .getByRole("button", { name: "记下一件事", exact: true })
     .first()
     .click();
   let detail = page.locator(".detail-page");
+  await expectProgressBesideParent(detail);
   await expect(detail.locator("input[required]")).toHaveCount(1);
   await expect(detail.getByText("前置依赖", { exact: true })).toHaveCount(0);
   await expect(
@@ -58,16 +68,32 @@ try {
   await detail.getByRole("button", { name: "添加子任务", exact: true }).click();
   await expect(detail.getByLabel("所属任务")).not.toHaveValue("");
   await detail.getByLabel("任务名称").fill("选择规格");
-  await detail.getByLabel("预计开始日期").fill(childStart);
-  await detail.getByLabel("预计完成日期").fill(childEnd);
+  await expect(detail.getByLabel("预计开始日期")).toHaveCount(0);
+  await expect(detail.getByLabel("预计完成日期")).toHaveCount(0);
+  await expect(detail.getByLabel("启用进度条")).toHaveCount(0);
+  await expect(detail.getByText(/随所属任务.*不重复/)).toHaveCount(0);
+  const weight = detail.getByLabel("进度权重");
+  await expect(weight).toHaveAttribute("placeholder", "平均分配 0.99");
+  const parentField = await detail.getByLabel("所属任务").boundingBox();
+  const weightField = await weight.boundingBox();
+  expect(weightField.x).toBeGreaterThan(parentField.x);
+  expect(weightField.y).toBeCloseTo(parentField.y);
   await detail.getByLabel("说明", { exact: true }).fill("查看容量和香型");
   await page.screenshot({ path: "test-results/task-fields-light.png" });
+  await weight.fill("0.456");
+  await detail.getByRole("button", { name: "保存任务", exact: true }).click();
+  await expect(detail.getByRole("alert")).toContainText("最多两位小数");
+  await weight.fill("0.45");
+  await expect(detail.getByRole("alert")).toHaveCount(0);
   await detail.getByRole("button", { name: "保存任务", exact: true }).click();
   let state = await page.evaluate(() => window.desktop.load());
   expect(state.tasks).toHaveLength(2);
   const parent = state.tasks.find((task) => task.title === "买洗衣液");
   const child = state.tasks.find((task) => task.title === "选择规格");
   expect(child.parentId).toBe(parent.id);
+  expect(child.progressWeight).toBe(0.45);
+  expect(child.startDate).toBe("");
+  expect(child.expectedDate).toBe("");
   expect(parent.importance).toBe("high");
   expect(child.importance).toBeNull();
   expect(Object.keys(parent).sort()).toEqual(Object.keys(child).sort());
@@ -129,7 +155,8 @@ try {
     page.locator(".task-list-row").filter({ hasText: "买洗衣液" }),
   ).toContainText("重要性 · 高");
   await page.locator(".task-list-row").filter({ hasText: "选择规格" }).click();
-  await expect(detail.getByLabel("预计开始日期")).toHaveValue(childStart);
+  await expect(detail.getByLabel("预计开始日期")).toHaveCount(0);
+  await expect(detail.getByLabel("进度权重")).toHaveValue("0.45");
   await expect(detail.getByLabel("说明", { exact: true })).toHaveValue(
     "查看容量和香型",
   );
@@ -256,6 +283,8 @@ try {
   await page.getByRole("button", { name: "返回任务列表" }).click();
   await expect(completionFilter).toBeInViewport({ ratio: 1 });
   await page.getByRole("button", { name: "添加任务", exact: true }).click();
+  await expectProgressBesideParent(detail);
+  await page.screenshot({ path: "test-results/task-independent-narrow.png" });
   const today = await page.evaluate(() =>
     new Date().toLocaleDateString("sv-SE"),
   );
@@ -319,8 +348,14 @@ try {
     .click();
   await detail.getByLabel("任务名称").fill("整理明天的材料");
   await detail.getByLabel("所属任务").selectOption(parent.id);
-  await detail.getByLabel("预计开始日期").fill(tomorrow);
-  await detail.getByLabel("预计完成日期").fill(tomorrow);
+  await expect(detail.getByLabel("预计开始日期")).toHaveCount(0);
+  await expect(detail.getByLabel("预计完成日期")).toHaveCount(0);
+  await expect(detail.getByLabel("进度权重")).toHaveAttribute(
+    "placeholder",
+    "平均分配 0.54",
+  );
+  await expect(detail.getByLabel("启用进度条")).toHaveCount(0);
+  await page.screenshot({ path: "test-results/task-child-dark.png" });
   await expect(detail.getByText("安排一次推进", { exact: true })).toHaveCount(
     0,
   );
@@ -347,7 +382,7 @@ try {
   await expect(
     page.locator(".task-list-item.is-nested").filter({ has: futureRow }),
   ).toBeVisible();
-  await expect(futureRow).toContainText(`${tomorrow} → ${tomorrow}`);
+  await expect(futureRow).not.toContainText(tomorrow);
   await expect(futureRow.getByTitle("逾期")).toHaveCount(0);
   await expect(action).toBeVisible();
   await expect(
@@ -391,8 +426,9 @@ try {
     (task) => task.title === "整理明天的材料",
   );
   expect(futureTask).toMatchObject({
-    startDate: tomorrow,
-    expectedDate: tomorrow,
+    startDate: "",
+    expectedDate: "",
+    progressWeight: null,
   });
   expect(
     scheduled.arrangements.filter((item) => item.taskId === futureTask.id),

@@ -75,7 +75,7 @@ test("Agent同轮新建父子任务可用临时引用指定所属任务", () => 
   assert.equal(next.tasks[1].parentId, next.tasks[0].id);
 });
 
-test("Agent拆分支持简单子任务和完整属性，非法子任务日期整轮回滚", () => {
+test("Agent 拆分支持简单子任务及说明和状态，拒绝子任务预计日期", () => {
   const state = fixture();
   const split = {
     type: "split",
@@ -86,8 +86,6 @@ test("Agent拆分支持简单子任务和完整属性，非法子任务日期整
       {
         title: "准备初稿",
         description: "整理出两页内容",
-        startDate: "2026-11-18",
-        expectedDate: "2026-11-20",
         status: "doing",
       },
     ],
@@ -98,8 +96,8 @@ test("Agent拆分支持简单子任务和完整属性，非法子任务日期整
   });
   assert.equal(next.tasks[1].description, "");
   assert.equal(next.tasks[2].description, "整理出两页内容");
-  assert.equal(next.tasks[2].startDate, "2026-11-18");
-  assert.equal(next.tasks[2].expectedDate, "2026-11-20");
+  assert.equal(next.tasks[2].startDate, "");
+  assert.equal(next.tasks[2].expectedDate, "");
   assert.equal(next.tasks[2].status, "doing");
   assert.equal(next.tasks[2].parentId, state.tasks[0].id);
   const before = structuredClone(state);
@@ -117,7 +115,7 @@ test("Agent拆分支持简单子任务和完整属性，非法子任务日期整
           },
         ],
       }),
-    /完成日期不能早于/,
+    /Unrecognized key.*expectedDate/,
   );
   assert.deepEqual(state, before);
 });
@@ -568,7 +566,7 @@ test("改派与原任务的预计完成日期一起确认，卡内保留两端�
             taskId: childId,
             mode: "proposal",
             reason: "按本轮条件调整。",
-            patch: { expectedDate: "2026-11-18" },
+            patch: { description: "先核对可用的材料。" },
           },
         ],
       }),

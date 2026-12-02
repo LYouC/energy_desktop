@@ -71,14 +71,14 @@ export const taskSchema = z.object({
     ),
   startDate: z
     .string()
-    .describe("该任务自身的预计开始日期，YYYY-MM-DD，未知用空字符串。"),
+    .describe("顶层一次性任务的预计开始日期，YYYY-MM-DD，未知用空字符串。"),
   expectedDate: z
     .string()
-    .describe("该任务自身的预计完成日期，YYYY-MM-DD，未知用空字符串。"),
+    .describe("顶层一次性任务的预计完成日期，YYYY-MM-DD，未知用空字符串。"),
   status: z.enum(["todo", "doing", "waiting", "done", "abandoned"]),
   importance: taskImportanceSchema,
   progressEnabled: z.boolean(),
-  progressWeight: z.number().positive(),
+  progressWeight: z.number().min(0.01).max(0.99).multipleOf(0.01).nullable(),
   progressStage: z.literal([0, 1, 2, 3]),
   recurrence: recurrenceRuleSchema.optional(),
   parentId: z.string().nullable(),
@@ -120,12 +120,13 @@ export const taskPatchSchema = taskSchema
     progressStage: true,
   })
   .partial();
-// 拆分只固定所属父任务，其余属性与普通任务一致，简单子任务仅需名称。
-export const childTaskSchema = taskPatchSchema.omit({ parentId: true }).extend({
-  title: taskSchema.shape.title,
-  description: taskSchema.shape.description.default(""),
-  todayScope: z.string().trim().min(1).optional(),
-});
+export const childTaskSchema = taskPatchSchema
+  .omit({ parentId: true, startDate: true, expectedDate: true })
+  .extend({
+    title: taskSchema.shape.title,
+    description: taskSchema.shape.description.default(""),
+    todayScope: z.string().trim().min(1).optional(),
+  });
 // 会话工作记忆由模型整理。待创建内容仍留在会话里，用户接受后才成为真实任务。
 export const agentMemorySchema = z.object({
   summary: z.string().max(6000),
@@ -406,7 +407,7 @@ export function newTask(parentId: string | null = null): Task {
     status: "todo",
     importance: null,
     progressEnabled: false,
-    progressWeight: 1,
+    progressWeight: null,
     progressStage: 0,
     parentId,
     updatedAt: new Date().toISOString(),

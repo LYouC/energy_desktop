@@ -12,7 +12,7 @@ const label = computed(() =>
 </script>
 
 <template>
-  <span class="task-progress">
+  <span v-if="progress.visible" class="task-progress">
     <progress
       :value="progress.percent"
       max="100"

@@ -902,10 +902,7 @@ async function energy(event: Event) {
                           : `${task.startDate} → ${task.expectedDate}`
                     }}
                   </small>
-                  <TaskProgressBar
-                    v-if="task.progressEnabled"
-                    :progress="readProgress(task)"
-                  />
+                  <TaskProgressBar :progress="readProgress(task)" />
                 </div>
                 <Button
                   variant="ghost"
@@ -956,10 +953,7 @@ async function energy(event: Event) {
                   <button class="task-name" type="button" @click="edit(task)">
                     {{ task.title }}
                   </button>
-                  <TaskProgressBar
-                    v-if="task.progressEnabled"
-                    :progress="readProgress(task)"
-                  />
+                  <TaskProgressBar :progress="readProgress(task)" />
                 </div>
               </li>
             </ul>
@@ -1146,10 +1140,7 @@ async function energy(event: Event) {
                     recurrenceLabel(store.recurrences.get(task.id)!.rule)
                   }}</small
                 >
-                <TaskProgressBar
-                  v-if="task.progressEnabled"
-                  :progress="progress"
-                />
+                <TaskProgressBar :progress="progress" />
               </span>
               <span class="list-task-details">
                 <span
@@ -1172,7 +1163,7 @@ async function energy(event: Event) {
                   <small v-else-if="doneThisRound">
                     本轮已完成
                     <time
-                      v-if="task.progressEnabled && progress.roundDate"
+                      v-if="progress.visible && progress.roundDate"
                       :datetime="progress.roundDate"
                       >{{ progress.roundDate }}</time
                     >
@@ -1198,7 +1189,7 @@ async function energy(event: Event) {
                     随所属任务
                     <time
                       v-if="
-                        task.progressEnabled &&
+                        progress.visible &&
                         progress.roundDate &&
                         progress.roundDate < date
                       "
