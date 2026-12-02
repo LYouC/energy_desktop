@@ -71,20 +71,19 @@ export function taskProgressReader(state: State, today: string) {
     const directChildren = children.get(task.id) ?? [];
     const automatic = directChildren.length > 0;
     const visible = automatic || Boolean(task.parentId) || task.progressEnabled;
-    const completedChildren = directChildren.filter(
-      (child) => stageFor(child) === 4,
-    );
     let percent = stage * 25;
     if (automatic && !done) {
       const equal = equalChildWeightPercent(directChildren);
-      percent = completedChildren.reduce(
-        (total, { progressWeight }) =>
-          total +
-          (progressWeight === null
-            ? equal
-            : childWeightPercent(progressWeight)),
-        0,
-      );
+      percent = directChildren
+        .filter((child) => stageFor(child) === 4)
+        .reduce(
+          (total, { progressWeight }) =>
+            total +
+            (progressWeight === null
+              ? equal
+              : childWeightPercent(progressWeight)),
+          0,
+        );
     }
     const ancestorDone = taskAncestorIds(tasks, task.id).some((id) => {
       const ancestor = tasks.get(id);
@@ -107,8 +106,6 @@ export function taskProgressReader(state: State, today: string) {
       automatic,
       visible,
       percent,
-      completedChildren: completedChildren.length,
-      childCount: directChildren.length,
       roundDate,
       canChange,
     };

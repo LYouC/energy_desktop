@@ -35,6 +35,7 @@ import ManageToggle from "./components/ManageToggle.vue";
 import TaskEditor from "./components/TaskEditor.vue";
 import TaskCard from "./components/TaskCard.vue";
 import TaskProgress from "./components/TaskProgress.vue";
+import TaskBranch from "./components/TaskBranch.vue";
 import TaskDates from "./components/TaskDates.vue";
 import TaskImportanceBadge from "./components/TaskImportanceBadge.vue";
 import TaskMenu from "./components/TaskMenu.vue";
@@ -265,6 +266,30 @@ const recentTasks = computed(() =>
 const completedRecentTasks = computed(() =>
   unplannedToday.value.filter((task) => isTaskDone(task)),
 );
+const unplannedTodayIds = computed(
+  () => new Set(unplannedToday.value.map(({ id }) => id)),
+);
+const unplannedCardChildren = computed(() => {
+  const excluded = new Set([
+    ...unplannedTodayIds.value,
+    ...arrangedTodayIds.value,
+  ]);
+  for (const { arrangement } of store.state.skippedOccurrences)
+    if (arrangement.date === date.value) excluded.add(arrangement.taskId);
+  const children = new Map<string, Task[]>();
+  for (const task of store.state.tasks) {
+    if (
+      !task.parentId ||
+      !unplannedTodayIds.value.has(task.parentId) ||
+      excluded.has(task.id)
+    )
+      continue;
+    const siblings = children.get(task.parentId) ?? [];
+    siblings.push(task);
+    children.set(task.parentId, siblings);
+  }
+  return children;
+});
 const recentTaskIds = computed(
   () => new Set(recentTasks.value.map((task) => task.id)),
 );
@@ -926,7 +951,7 @@ async function energy(event: Event) {
                 :read-progress="readProgress"
                 :subtasks="focused.subtasks"
                 :focused-task-id="focusedTaskId"
-                :recent-task-ids="recentTaskIds"
+                :unplanned-today-ids="unplannedTodayIds"
                 :move-task-id="focused.anchor.taskId"
                 :moving-group="movingGroups"
                 :previous-task-id="
@@ -958,7 +983,7 @@ async function energy(event: Event) {
                   :arrangement="item"
                   :read-progress="readProgress"
                   :subtasks="subtasks"
-                  :recent-task-ids="recentTaskIds"
+                  :unplanned-today-ids="unplannedTodayIds"
                   :move-task-id="anchor.taskId"
                   :moving-group="movingGroups"
                   :previous-task-id="moveNeighbors.get(anchor.taskId)?.previous"
@@ -999,11 +1024,13 @@ async function energy(event: Event) {
                 v-for="task in recentTasks"
                 :key="task.id"
                 :task="task"
-                :progress="readProgress(task)"
+                :read-progress="readProgress"
+                :children="unplannedCardChildren.get(task.id)"
                 :date="date"
                 @change-progress="setProgress"
                 :recurring="Boolean(store.recurrences.get(task.id))"
                 @complete="setTaskDone(task.id, true, $event)"
+                @focus-stage="focusStageControl"
                 @edit="edit"
                 @edit-menu="editFromMenu"
                 @delete="requestTaskDelete"
@@ -1028,7 +1055,7 @@ async function energy(event: Event) {
               :arrangement="item"
               :read-progress="readProgress"
               :subtasks="subtasks"
-              :recent-task-ids="recentTaskIds"
+              :unplanned-today-ids="unplannedTodayIds"
               @edit="edit"
               @edit-menu="editFromMenu"
               @delete-task="requestTaskDelete"
@@ -1044,11 +1071,13 @@ async function energy(event: Event) {
                 v-for="task in completedRecentTasks"
                 :key="task.id"
                 :task="task"
-                :progress="readProgress(task)"
+                :read-progress="readProgress"
+                :children="unplannedCardChildren.get(task.id)"
                 :date="date"
                 @change-progress="setProgress"
                 done
                 @complete="setTaskDone(task.id, false, $event)"
+                @focus-stage="focusStageControl"
                 @edit="edit"
                 @edit-menu="editFromMenu"
                 @delete="requestTaskDelete"
@@ -1134,12 +1163,14 @@ async function energy(event: Event) {
           <div
             v-for="group in taskListGroups"
             :key="group.id"
-            class="task-list-group"
+            class="task-card task-list-group"
           >
             <div
               v-for="{
                 item: task,
                 depth,
+                branch,
+                hasChildren,
                 repeat,
                 recurrence,
                 checkbox,
@@ -1149,9 +1180,13 @@ async function energy(event: Event) {
               } in group.rows"
               :key="task.id"
               class="task-list-item"
-              :class="{ 'is-nested': depth > 0 }"
-              :style="{ '--task-indent': `${Math.min(depth, 4) * 10}px` }"
+              :class="{
+                'is-nested': depth > 0,
+                'task-tree-root': hasChildren && depth < 3,
+              }"
+              :style="{ '--branch-depth': Math.min(depth, 3) }"
             >
+              <TaskBranch :branch="branch" />
               <button
                 v-if="!selecting && checkbox"
                 type="button"
@@ -1351,7 +1386,6 @@ async function energy(event: Event) {
                 v-if="!selecting && !task.parentId && progress.visible"
                 :task="task"
                 :progress="progress"
-                :date="date"
                 @choose="
                   setProgress(task.id, $event, progress.roundDate ?? undefined)
                 "

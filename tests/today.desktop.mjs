@@ -22,6 +22,7 @@ try {
     const now = new Date();
     await window.desktop.execute(state.revision, {
       type: "saveTask",
+      children: [{ title: "复核提醒内容", description: "" }],
       task: {
         id: "last-due",
         title,
@@ -56,6 +57,13 @@ try {
   const completeDue = due.getByRole("button", {
     name: `完成任务：${longTitle}`,
   });
+  const recentChild = due.getByRole("button", {
+    name: "完成子任务：复核提醒内容",
+  });
+  await recentChild.click();
+  await expect(due.getByRole("progressbar")).toHaveAttribute("value", "99");
+  await due.getByRole("button", { name: "恢复子任务：复核提醒内容" }).click();
+  await expect(due.getByRole("progressbar")).toHaveAttribute("value", "0");
   await completeDue.press("Space");
   await expect
     .poll(() =>
@@ -110,7 +118,7 @@ try {
           startDate: "",
           expectedDate: id === "archived" ? date : "",
           importance: null,
-          progressEnabled: false,
+          progressEnabled: id === "email",
           progressWeight: null,
           progressStage: 0,
           updatedAt: now.toISOString(),
@@ -119,6 +127,12 @@ try {
       });
       await apply({ type: "schedule", taskId: id, date, scope });
       if (done) await apply({ type: "setTaskDone", taskId: id, done });
+      if (id === "email")
+        await apply({
+          type: "setTaskProgress",
+          taskId: id,
+          progress: { stage: 3 },
+        });
     }
     const task = state.tasks.find(({ id }) => id === "blog");
     await apply({
@@ -134,10 +148,20 @@ try {
     for (const [id, parentId, title] of [
       ["child", "blog", "已安排的子任务"],
       ["grandchild", "child", "未安排的孙任务"],
+      ["reading-step", "read", "核对资料来源"],
+      ["reading-notes", "read", "记下关键结论"],
     ]) {
       await apply({
         type: "saveTask",
-        task: { ...task, id, title, parentId, version: 0 },
+        task: {
+          ...task,
+          id,
+          title,
+          parentId,
+          version: 0,
+          progressWeight:
+            id === "reading-step" ? 0.35 : id === "reading-notes" ? 0.25 : null,
+        },
       });
     }
     await apply({
@@ -151,13 +175,68 @@ try {
   await page.reload();
   const focus = page.locator(".task-card.focused");
   const queue = page.getByRole("region", { name: "其余待推进" });
+  const readingCard = queue.locator(".task-card").filter({
+    has: page.getByRole("button", { name: "整理资料", exact: true }),
+  });
+  await expect(
+    readingCard.getByRole("button", { name: "核对资料来源", exact: true }),
+  ).toBeVisible();
+  await expect(readingCard.locator(".progress-track")).toHaveAttribute(
+    "value",
+    "0",
+  );
+  for (const [name, wanted] of [
+    ["核对资料来源", "35"],
+    ["记下关键结论", "60"],
+  ]) {
+    const check = readingCard.getByRole("button", {
+      name: `完成子任务：${name}`,
+    });
+    await expect(check).toBeEnabled();
+    await check.press("Space");
+    await expect(
+      readingCard.getByRole("button", { name: `恢复子任务：${name}` }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(readingCard.locator(".progress-track")).toHaveAttribute(
+      "value",
+      wanted,
+    );
+    if (wanted === "35") {
+      await readingCard
+        .getByRole("button", { name: `恢复子任务：${name}` })
+        .blur();
+      await readingCard.screenshot({
+        path: "test-results/parent-task-progress.png",
+      });
+    }
+  }
+  for (const [name, wanted] of [
+    ["核对资料来源", "25"],
+    ["记下关键结论", "0"],
+  ]) {
+    await readingCard
+      .getByRole("button", { name: `恢复子任务：${name}` })
+      .click();
+    await expect(readingCard.locator(".progress-track")).toHaveAttribute(
+      "value",
+      wanted,
+    );
+  }
+  await expect(readingCard.locator(".progress-trigger")).toHaveCount(0);
+  const emailProgress = queue.getByRole("button", {
+    name: /调整进度：回复邮件/,
+  });
+  await expect(
+    emailProgress.locator("..").locator(".progress-track"),
+  ).toHaveAttribute("value", "75");
   await expect(page.locator(".today-plan > :first-child")).toHaveClass(
     /focused/,
   );
   await expect(focus).toContainText("写博客");
   await expect(
-    focus.getByRole("button", { name: /查看子任务进度/ }),
+    focus.getByRole("button", { name: "未安排的孙任务", exact: true }),
   ).toBeVisible();
+  await expect(focus.getByRole("progressbar")).toBeVisible();
   await expect(focus.locator(".task-progress")).toHaveCSS(
     "margin-bottom",
     "0px",
@@ -174,7 +253,7 @@ try {
   const focusedChild = focus
     .locator(".task-child-row")
     .filter({ hasText: "已安排的子任务" });
-  await expect(focusedChild.getByRole("progressbar")).toHaveCount(0);
+  await expect(focusedChild.locator(".progress-track")).toHaveCount(0);
   await expect(focusedChild.locator(".task-child-name")).toHaveCSS(
     "white-space",
     "nowrap",
@@ -236,6 +315,9 @@ try {
   await queue.getByRole("button", { name: "整理资料的安排操作" }).click();
   await page.getByRole("menuitem", { name: "聚焦这件事" }).click();
   await expect(focus).toContainText("整理资料");
+  await expect(
+    focus.getByRole("button", { name: "核对资料来源", exact: true }),
+  ).toBeVisible();
   await expect(queue.locator(".task-name")).toHaveText(["写博客", "回复邮件"]);
   await queue.getByRole("button", { name: "回复邮件", exact: true }).click();
   await page.getByRole("button", { name: "返回任务列表" }).click();
@@ -270,6 +352,19 @@ try {
   await expect(
     completed.getByRole("button", { name: "预计完成提醒", exact: true }),
   ).toBeVisible();
+  const completedReading = completed
+    .locator("article")
+    .filter({ hasText: "整理资料" });
+  const completedPreview = completedReading.getByRole("button", {
+    name: "核对资料来源",
+    exact: true,
+  });
+  await expect(completedPreview).toBeHidden();
+  await completedReading.getByText("展开子任务", { exact: true }).click();
+  await expect(completedPreview).toBeVisible();
+  await expect(
+    completedReading.getByRole("button", { name: "恢复子任务：核对资料来源" }),
+  ).toBeDisabled();
   const blog = completed.locator("article").filter({ hasText: "写博客" });
   await blog.getByRole("button", { name: "恢复任务", exact: true }).click();
   await expect(focus).toContainText("写博客");

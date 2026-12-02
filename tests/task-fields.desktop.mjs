@@ -137,7 +137,14 @@ try {
     family.locator(".task-list-item.is-nested").filter({ hasText: "选择规格" }),
   ).toBeVisible();
   await expect(
-    family.getByRole("button", { name: /查看子任务进度/ }),
+    family.getByRole("progressbar", { name: "买洗衣液完成进度" }),
+  ).toBeVisible();
+  await expect(family.locator(".task-tree-root")).toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
+  await expect(
+    family.locator(".is-nested .branch-elbow.branch-end"),
   ).toBeVisible();
   await expect(family.locator(".list-subtask-name")).toHaveCSS(
     "display",

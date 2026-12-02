@@ -15,6 +15,7 @@ import {
 } from "lucide-vue-next";
 import Button from "./ui/button/Button.vue";
 import TaskProgress from "./TaskProgress.vue";
+import TaskBranch from "./TaskBranch.vue";
 import TaskImportanceBadge from "./TaskImportanceBadge.vue";
 import { useWorkspace } from "@/stores/workspace";
 import {
@@ -192,6 +193,9 @@ const displayedProgress = computed(() => ({
   canChange:
     progress.value.canChange && (!effectiveRule.value || existing.value),
   stage: selectedProgress.value?.stage ?? progress.value.stage,
+  percent: selectedProgress.value
+    ? selectedProgress.value.stage * 25
+    : progress.value.percent,
 }));
 function chooseStage(stage: ProgressStage) {
   selectedProgress.value = {
@@ -381,6 +385,7 @@ async function toggleRecurrence() {
             class="editor-child child-row"
             @click="emit('edit', child.task)"
           >
+            <TaskBranch :branch="[false]" />
             <span class="child-row-title" :title="child.task.title">{{
               child.task.title
             }}</span>
@@ -393,6 +398,7 @@ async function toggleRecurrence() {
             :key="child.id"
             class="editor-child task-property child-draft"
           >
+            <TaskBranch :branch="[false]" />
             <input
               :ref="(element) => setChildInput(child.id, element)"
               v-model="child.title"
@@ -417,6 +423,7 @@ async function toggleRecurrence() {
             :disabled="busy"
             @click="addChild"
           >
+            <TaskBranch :branch="[true]" />
             <Plus :size="17" aria-hidden="true" />添加子任务
           </button>
         </section>
@@ -571,8 +578,6 @@ async function toggleRecurrence() {
           v-if="showProgress"
           :task="draft"
           :progress="displayedProgress"
-          :date="date"
-          staged
           @choose="chooseStage"
         />
         <p

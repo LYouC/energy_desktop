@@ -137,49 +137,36 @@ body {
 }
 .portrait-shell .task-card.focused {
   background: var(--soft);
-  border: 1px solid var(--focus-border);
-  padding: 6px 8px 4px;
+  border-color: var(--focus-border);
 }
 .portrait-shell .task-card .task-title-line .task-name {
   flex: 0 1 auto;
 }
-.portrait-shell .task-name,
-.portrait-shell .task-child-name {
+.portrait-shell :is(.task-name, .task-child-name, .list-task-title) {
   min-height: 38px;
   min-width: 0;
   font-size: 16px;
   padding-block: 3px;
 }
-.portrait-shell .task-name {
+.portrait-shell :is(.task-name, .list-task-title) {
   font-weight: 500;
+}
+.portrait-shell .list-task-title {
+  min-height: 0;
+  padding: 0;
 }
 .portrait-shell .focused .task-name {
   font-size: 17px;
   font-weight: 680;
 }
-.portrait-shell :is(.task-head, .unplanned-card) .task-name {
+.portrait-shell .task-head .task-name {
   min-height: 32px;
 }
-.portrait-shell :is(.task-head, .unplanned-card) > .check {
+.portrait-shell .task-head > .check {
   min-height: 34px;
 }
 .portrait-shell .task-meta {
   margin-top: -3px;
-}
-.portrait-shell .stage-goal {
-  margin-inline-start: 42px;
-}
-.portrait-shell .task-children {
-  margin: 3px 0 0 21px;
-  padding-inline-start: 7px;
-  border-color: var(--focus-border);
-}
-.portrait-shell .task-child-row {
-  gap: 4px;
-  min-height: 38px;
-}
-.portrait-shell .task-child-row:last-child {
-  border-bottom: 0;
 }
 .portrait-shell :is(.check, .icon-button, .child-check) {
   display: inline-grid;
@@ -192,10 +179,6 @@ body {
 .portrait-shell .check svg {
   width: 21px;
   height: 21px;
-}
-.portrait-shell .task-list-actions .task-more {
-  width: 32px;
-  min-height: 34px;
 }
 .portrait-shell :is(.recent-tasks, .today-completed) {
   margin-top: 15px;
@@ -586,12 +569,9 @@ body {
 .task-properties > .task-progress {
   margin-top: 0;
 }
-.task-properties > .task-progress .progress-row {
-  min-height: 42px;
-  gap: 15px;
-  border-top: 0;
-  border-bottom: 1px solid var(--line);
-  font-size: 14px;
+.task-properties > .task-progress .progress-trigger {
+  min-height: 40px;
+  font-size: 13px;
 }
 .task-completion-action {
   min-height: 36px;
@@ -606,10 +586,22 @@ body {
   text-underline-offset: 3px;
 }
 .editor-children {
-  --branch-indent: 36px;
+  --task-tree-step: 36px;
+  --task-tree-anchor: calc(0px - var(--task-tree-step));
+  --task-tree-gap: 8px;
+  position: relative;
   margin-block-end: 8px;
   margin-inline-start: 8px;
-  padding-inline-start: var(--branch-indent);
+  padding-inline-start: var(--task-tree-step);
+}
+.editor-children::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: -12px;
+  height: 12px;
+  border-inline-start: 1px solid var(--focus-border);
+  pointer-events: none;
 }
 .editor-children + .task-property {
   border-top: 1px solid var(--line);
@@ -617,31 +609,8 @@ body {
 .editor-child {
   position: relative;
 }
-.editor-child::before,
-.editor-child:not(:last-child)::after {
-  position: absolute;
-  inset-inline-start: calc(0px - var(--branch-indent));
-  height: 50%;
-  border-inline-start: 1px solid var(--focus-border);
-  content: "";
-  pointer-events: none;
-}
-.editor-child::before {
-  inset-block-start: 0;
-  width: calc(var(--branch-indent) - 8px);
-  border-block-end: 1px solid var(--focus-border);
-}
-.editor-child:last-child::before {
-  border-end-start-radius: 5px;
-}
-.editor-child:first-child::before {
-  inset-block-start: -12px;
-  height: calc(50% + 12px);
-}
-.editor-child:not(:last-child)::after {
-  inset-block-start: 50%;
+.editor-child .task-branch-line:not(.branch-end) {
   inset-block-end: -1px;
-  height: auto;
 }
 .editor-children .child-row {
   min-height: 37px;

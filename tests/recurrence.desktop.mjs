@@ -375,7 +375,7 @@ try {
     .click();
   await page.locator(".today-completed > summary").click();
   await expect(childList).toBeHidden();
-  await page.getByText("展开子任务（1）", { exact: true }).click();
+  await parentCard.getByText("展开子任务", { exact: true }).click();
   await expect(childList).toBeVisible();
   await expect(
     childList.getByRole("button", { name: "恢复子任务本次安排：检查行动项" }),
@@ -548,11 +548,18 @@ try {
   );
   await expect(branch.getByRole("listitem").nth(1)).toHaveAttribute(
     "style",
-    "--task-indent: 12px;",
+    "--branch-depth: 2;",
   );
   await expect(
-    branch.getByRole("button", { name: /完成子任务：/ }),
+    branch.locator(".task-tree-root > .task-branch-lines .branch-end"),
   ).toHaveCount(1);
+  await expect(
+    branch.getByRole("listitem").nth(1).locator(".branch-elbow.branch-end"),
+  ).toBeVisible();
+  for (const title of ["未安排的中层任务", "今天安排的孙任务"])
+    await expect(
+      branch.getByRole("button", { name: `完成子任务：${title}` }),
+    ).toBeEnabled();
   await branch
     .getByRole("button", { name: "今天安排的孙任务的安排操作" })
     .press("Enter");
@@ -560,8 +567,11 @@ try {
     .getByRole("menuitem", { name: "移到近期任务", exact: true })
     .click();
   await expect(
-    branch.getByRole("button", { name: /完成子任务：/ }),
+    branch.getByRole("button", { name: "完成子任务：今天安排的孙任务" }),
   ).toHaveCount(0);
+  await expect(
+    branch.getByRole("button", { name: "完成子任务：未安排的中层任务" }),
+  ).toBeEnabled();
   const state = await page.evaluate(() => window.desktop.load());
   const remainingTask = state.tasks.find(
     (task) => task.title === "今天安排的孙任务",
@@ -762,6 +772,9 @@ try {
   };
   await chooseStage(manualProgress, "完成大半");
   await expect(manualProgress).toContainText("完成大半");
+  const manualTrack = manualProgress.locator("..").locator(".progress-track");
+  await expect(manualTrack).toBeVisible();
+  await expect(manualTrack).toHaveAttribute("value", "75");
   await expect(manualProgress).toBeFocused();
   const manualCheck = page.getByRole("checkbox", {
     name: "进度手动验证的整体完成状态",
@@ -770,7 +783,7 @@ try {
   await expect(manualCheck).toBeChecked();
   await chooseStage(manualProgress, "完成大半");
   await expect(manualCheck).not.toBeChecked();
-  await expect(page.getByRole("progressbar")).toHaveCount(0);
+  await expect(page.getByRole("slider")).toHaveCount(0);
   await taskMenu("进度手动验证").click();
   await page.getByRole("menuitem", { name: "加入待推进" }).click();
 
@@ -797,18 +810,32 @@ try {
     await progressEditor.getByLabel("进度权重").fill(weight);
     await saveDetail();
   }
-  const parentSummary = page.getByRole("button", {
-    name: /查看子任务进度：进度轮次验证/,
+  const parentTrack = page.getByRole("progressbar", {
+    name: "进度轮次验证完成进度",
   });
-  await parentSummary.click();
-  await page.getByRole("menuitem", { name: "完成子任务：进度子项丙" }).click();
-  await expect(parentSummary).toContainText("35%");
   await page.getByRole("button", { name: "今日任务", exact: true }).click();
-  await expect(parentSummary).toContainText("35%");
+  await page
+    .getByRole("button", { name: "完成子任务本次安排：进度子项丙" })
+    .click();
+  await expect(parentTrack).toHaveAttribute("value", "35");
   await expect(manualProgress).toContainText("完成大半");
-  await chooseStage(manualProgress, "完成一半");
-  await expect(manualProgress).toContainText("完成一半");
   const progressBounds = await manualProgress.boundingBox();
+  const trackBounds = await manualTrack.boundingBox();
+  expect(trackBounds.width).toBeGreaterThan(progressBounds.width);
+  expect(trackBounds.x + trackBounds.width).toBeLessThan(progressBounds.x);
+  expect(
+    Math.abs(
+      trackBounds.y +
+        trackBounds.height / 2 -
+        (progressBounds.y + progressBounds.height / 2),
+    ),
+  ).toBeLessThan(1);
+  await manualProgress.click();
+  await page
+    .getByRole("menuitemradio", { name: "完成一半", exact: true })
+    .click();
+  await expect(manualProgress).toContainText("完成一半");
+  await expect(manualTrack).toHaveAttribute("value", "50");
   const card = page
     .locator("article.task-card")
     .filter({ has: manualProgress });
@@ -837,13 +864,14 @@ try {
 
   await page.getByRole("button", { name: /^所有任务/ }).click();
   await expect(manualProgress).toContainText("完成一半");
+  await expect(parentTrack).toHaveAttribute("value", "35");
   for (const title of ["进度子项甲", "进度子项乙"])
     await page
       .getByRole("checkbox", { name: `${title}的本轮完成状态` })
       .click();
-  await expect(parentSummary).toContainText("70%");
-  await expect(parentSummary).toContainText("子任务 · 3/3");
-  await expect(parentSummary.locator("..")).not.toContainText("待勾选整体");
+  await expect(parentTrack).toHaveAttribute("value", "70");
+  await expect(parentTrack.locator("..").getByRole("button")).toHaveCount(0);
+  await expect(parentTrack.locator("..")).toHaveText("");
   await page
     .locator(".task-list-group")
     .filter({ has: parentProgress })
@@ -857,11 +885,17 @@ try {
   await progressEditor
     .getByRole("button", { name: "完成本轮", exact: true })
     .click();
-  await expect(progressEditor.locator(".progress-percent")).toHaveText("100%");
+  await expect(progressEditor.getByRole("progressbar")).toHaveAttribute(
+    "value",
+    "100",
+  );
   await progressEditor
     .getByRole("button", { name: "撤销本轮完成", exact: true })
     .click();
-  await expect(progressEditor.locator(".progress-percent")).toHaveText("0%");
+  await expect(progressEditor.getByRole("progressbar")).toHaveAttribute(
+    "value",
+    "0",
+  );
   await page.getByRole("button", { name: "返回任务列表" }).click();
   await expect(
     page.getByRole("checkbox", { name: "进度子项丙的本轮完成状态" }),
@@ -882,6 +916,10 @@ try {
   await chooseStage(
     progressEditor.getByRole("button", { name: /调整进度/ }),
     "完成大半",
+  );
+  await expect(progressEditor.locator(".progress-track")).toHaveAttribute(
+    "value",
+    "75",
   );
   await saveDetail();
   await showDate("2027-01-15");

@@ -9,11 +9,11 @@ import {
 } from "lucide-vue-next";
 import { DropdownMenuItem } from "reka-ui";
 import TaskProgress from "./TaskProgress.vue";
+import TaskChildRow from "./TaskChildRow.vue";
 import TaskDates from "./TaskDates.vue";
 import TaskImportanceBadge from "./TaskImportanceBadge.vue";
 import TaskMenu from "./TaskMenu.vue";
 import { useWorkspace } from "@/stores/workspace";
-import { taskStatusLabel } from "../lib/recurrence";
 import { taskGroups, taskGroupRows } from "../lib/taskGroups";
 import { taskAncestorIds } from "../../domain/recurrence";
 import {
@@ -22,6 +22,8 @@ import {
   type Arrangement,
 } from "../../domain/model";
 import type { taskProgressReader } from "../../domain/progress";
+type PlannedChild = Arrangement & { task: Task };
+
 const props = defineProps<{
   task?: Task;
   arrangement: Arrangement;
@@ -30,12 +32,12 @@ const props = defineProps<{
   focusedTaskId?: string | null;
   moveTaskId?: string;
   movingGroup?: boolean;
-  recentTaskIds?: Set<string>;
+  unplannedTodayIds?: ReadonlySet<string>;
   previousTaskId?: string;
   nextTaskId?: string;
   selectable?: boolean;
   selected?: boolean;
-  subtasks?: { item: Arrangement & { task?: Task }; depth: number }[];
+  subtasks?: { item: PlannedChild; depth: number }[];
 }>();
 const emit = defineEmits<{
   edit: [task: Task];
@@ -52,23 +54,24 @@ const emit = defineEmits<{
   skip: [item: Arrangement, focusTaskId?: string];
 }>();
 const store = useWorkspace();
-const children = computed(() =>
-  (props.subtasks ?? []).map(({ item }) => ({
-    item,
-    title: item.task?.title ?? "",
-  })),
-);
+const children = computed(() => (props.subtasks ?? []).map(({ item }) => item));
 const hasPendingChildren = computed(() =>
-  children.value.some(({ item }) => !item.done),
+  children.value.some(({ done }) => !done),
 );
-const collapseChildren = computed(
-  () =>
-    props.arrangement.done &&
-    children.value.length > 0 &&
-    !hasPendingChildren.value,
+const progress = computed(() =>
+  props.task
+    ? props.readProgress(
+        props.task,
+        props.arrangement.recurrence ? props.arrangement.date : undefined,
+      )
+    : undefined,
 );
 const childRows = computed(() => {
-  if (!props.focus && !children.value.length) return [];
+  if (
+    props.selectable ||
+    (!progress.value?.automatic && !children.value.length)
+  )
+    return [];
   const date = props.arrangement.date;
   const rootId = props.arrangement.taskId;
   const tasks = new Map(store.state.tasks.map((task) => [task.id, task]));
@@ -81,20 +84,16 @@ const childRows = computed(() => {
   const skippedIds = new Set<string>();
   for (const { arrangement } of store.state.skippedOccurrences)
     if (arrangement.date === date) skippedIds.add(arrangement.taskId);
-  type Child = { taskId: string; title: string } & (
-    | { item: Arrangement & { task?: Task }; task?: never }
-    | { task: Task; item?: never }
-  );
-  const entries = new Map<string, Child>();
+  const entries = new Map<string, { task: Task; item?: PlannedChild }>();
   function addPreview(task: Task) {
     if (
       !scheduledIds.has(task.id) &&
       !skippedIds.has(task.id) &&
-      !props.recentTaskIds?.has(task.id)
+      !props.unplannedTodayIds?.has(task.id)
     )
-      entries.set(task.id, { taskId: task.id, title: task.title, task });
+      entries.set(task.id, { task });
   }
-  for (const { item, title } of children.value) {
+  for (const item of children.value) {
     const bridge: Task[] = [];
     for (const parentId of taskAncestorIds(tasks, item.taskId)) {
       if (scheduledIds.has(parentId)) break;
@@ -102,21 +101,30 @@ const childRows = computed(() => {
       if (parent) bridge.push(parent);
     }
     for (const ancestor of bridge.reverse()) addPreview(ancestor);
-    entries.set(item.taskId, { taskId: item.taskId, title, item });
+    entries.set(item.taskId, { task: item.task, item });
   }
-  if (props.focus)
-    for (const task of tasks.values())
-      if (task.parentId === rootId) addPreview(task);
+  const plannedParents = new Set([
+    rootId,
+    ...children.value.map(({ taskId }) => taskId),
+  ]);
+  for (const task of tasks.values())
+    if (task.parentId && plannedParents.has(task.parentId)) addPreview(task);
   return taskGroupRows(
-    taskGroups([...entries.values()], (child) => child.taskId, tasks),
+    taskGroups([...entries.values()], (child) => child.task.id, tasks),
     1,
   );
 });
+const collapseChildren = computed(
+  () =>
+    props.arrangement.done &&
+    childRows.value.length > 0 &&
+    !hasPendingChildren.value,
+);
 const childMoves = computed(() => {
   const siblings = new Map<string | null | undefined, string[]>();
-  for (const { item } of children.value) {
+  for (const item of children.value) {
     if (item.done) continue;
-    const parent = item.task?.parentId;
+    const parent = item.task.parentId;
     const ids = siblings.get(parent) ?? [];
     ids.push(item.taskId);
     siblings.set(parent, ids);
@@ -133,12 +141,6 @@ const childMoves = computed(() => {
 const title = computed(() => props.task?.title ?? "");
 function arrangementKind(item: Arrangement) {
   return item.recurrence ? "重复" : "";
-}
-function completionLocked(item: Arrangement, task?: Task) {
-  return (
-    !task ||
-    !props.readProgress(task, item.recurrence ? item.date : undefined).canChange
-  );
 }
 const kindLabel = computed(() => arrangementKind(props.arrangement));
 const showScope = computed(
@@ -242,307 +244,213 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
     v-else
     :class="['task-card', { focused: focus, 'stage-done': arrangement.done }]"
   >
-    <div class="task-head">
-      <CirclePause
-        v-if="store.isRecurrenceStopped(arrangement.taskId)"
-        class="recurrence-stopped-icon"
-        :size="17"
-        role="img"
-        aria-label="已停止重复"
-      />
-      <button
-        v-else
-        class="check"
-        :disabled="completionLocked(arrangement, task)"
-        :aria-label="`${arrangement.done ? '恢复' : '完成'}${kindLabel ? '本次安排' : '任务'}`"
-        :aria-pressed="arrangement.done"
-        :title="
-          arrangement.done
-            ? undefined
-            : !kindLabel
-              ? '同时完成各层未完成的一次性子任务'
-              : '同时完成本轮各层子任务'
-        "
-        :data-stage-task-id="arrangement.taskId"
-        @click="toggleCompletion(arrangement, $event.detail === 0)"
-      >
-        <SquareCheck v-if="arrangement.done" :size="17" /><Square
+    <div class="task-card-main">
+      <div class="task-head">
+        <span
+          v-if="store.isRecurrenceStopped(arrangement.taskId)"
+          class="child-check"
+        >
+          <CirclePause
+            class="recurrence-stopped-icon"
+            :size="17"
+            role="img"
+            aria-label="已停止重复"
+          />
+        </span>
+        <button
           v-else
-          :size="17"
+          class="check"
+          :disabled="!progress?.canChange"
+          :aria-label="`${arrangement.done ? '恢复' : '完成'}${kindLabel ? '本次安排' : '任务'}`"
+          :aria-pressed="arrangement.done"
+          :title="
+            arrangement.done
+              ? undefined
+              : !kindLabel
+                ? '同时完成各层未完成的一次性子任务'
+                : '同时完成本轮各层子任务'
+          "
+          :data-stage-task-id="arrangement.taskId"
+          @click="toggleCompletion(arrangement, $event.detail === 0)"
+        >
+          <SquareCheck v-if="arrangement.done" :size="17" /><Square
+            v-else
+            :size="17"
+          />
+        </button>
+        <div class="task-info">
+          <div class="task-title-line">
+            <button
+              class="task-name"
+              :data-transfer-task="
+                arrangement.done ? undefined : arrangement.taskId
+              "
+              data-transfer-from="pending"
+              :title="
+                task?.parentId && showScope
+                  ? `${title} · ${arrangement.scope}`
+                  : title
+              "
+              @click="openDetails(task)"
+            >
+              {{ title }}
+            </button>
+            <span v-if="kindLabel" class="recurrence-tag">
+              <Repeat2
+                v-if="arrangement.recurrence"
+                :size="12"
+                aria-hidden="true"
+              />{{ kindLabel }}
+            </span>
+            <TaskImportanceBadge
+              v-if="task && !task.startDate && !task.expectedDate"
+              :importance="task.importance"
+            />
+            <small
+              v-if="task?.parentId && showScope"
+              class="task-inline-scope"
+              :title="arrangement.scope"
+              >{{ arrangement.scope }}</small
+            >
+          </div>
+          <div
+            v-if="
+              task &&
+              !task.parentId &&
+              !arrangement.recurrence &&
+              (task.startDate || task.expectedDate)
+            "
+            class="task-meta"
+          >
+            <TaskDates
+              :start="task.startDate"
+              :end="task.expectedDate"
+              :importance="task.importance"
+            />
+          </div>
+        </div>
+        <TaskMenu
+          v-if="task"
+          :task="task"
+          arrangement
+          @edit="emit('editMenu', $event)"
+          @delete="emit('deleteTask', $event)"
+          @history="emit('history', $event)"
+        >
+          <DropdownMenuItem
+            v-if="canFocus"
+            @select="emit('focusTask', moveTaskId ?? arrangement.taskId)"
+            >聚焦这件事</DropdownMenuItem
+          >
+          <DropdownMenuItem
+            v-if="previousTaskId"
+            :disabled="movingGroup"
+            @select="
+              emit(
+                'moveGroup',
+                moveTaskId ?? arrangement.taskId,
+                previousTaskId,
+              )
+            "
+            >上移安排</DropdownMenuItem
+          >
+          <DropdownMenuItem
+            v-if="nextTaskId"
+            :disabled="movingGroup"
+            @select="
+              emit('moveGroup', moveTaskId ?? arrangement.taskId, nextTaskId)
+            "
+            >下移安排</DropdownMenuItem
+          >
+          <DropdownMenuItem
+            v-if="canRemove && (arrangement.recurrence || arrangement.done)"
+            @select="unschedule(arrangement)"
+            >{{
+              arrangement.recurrence ? "跳过今天" : "移出当日"
+            }}</DropdownMenuItem
+          >
+          <DropdownMenuItem
+            v-if="!arrangement.done"
+            @select="emit('defer', arrangement.taskId)"
+            >移到近期任务</DropdownMenuItem
+          >
+        </TaskMenu>
+        <TaskProgress
+          v-if="task && !task.parentId && progress"
+          :task="task"
+          :progress="progress"
+          @choose="
+            emit(
+              'changeProgress',
+              task.id,
+              $event,
+              arrangement.recurrence ? arrangement.date : undefined,
+            )
+          "
         />
-      </button>
-      <div class="task-info">
-        <div class="task-title-line">
-          <button
-            class="task-name"
-            :data-transfer-task="
-              arrangement.done ? undefined : arrangement.taskId
-            "
-            data-transfer-from="pending"
-            :title="
-              task?.parentId && showScope
-                ? `${title} · ${arrangement.scope}`
-                : title
-            "
-            @click="openDetails(task)"
-          >
-            {{ title }}
-          </button>
-          <span v-if="kindLabel" class="recurrence-tag">
-            <Repeat2
-              v-if="arrangement.recurrence"
-              :size="12"
-              aria-hidden="true"
-            />{{ kindLabel }}
-          </span>
-          <TaskImportanceBadge
-            v-if="task && !task.startDate && !task.expectedDate"
-            :importance="task.importance"
-          />
-          <small
-            v-if="task?.parentId && showScope"
-            class="task-inline-scope"
-            :title="arrangement.scope"
-            >{{ arrangement.scope }}</small
-          >
-        </div>
-        <div
-          v-if="
-            task &&
-            !task.parentId &&
-            !arrangement.recurrence &&
-            (task.startDate || task.expectedDate)
-          "
-          class="task-meta"
-        >
-          <TaskDates
-            :start="task.startDate"
-            :end="task.expectedDate"
-            :importance="task.importance"
-          />
-        </div>
       </div>
-      <TaskMenu
-        v-if="task"
-        :task="task"
-        arrangement
-        @edit="emit('editMenu', $event)"
-        @delete="emit('deleteTask', $event)"
-        @history="emit('history', $event)"
+      <p
+        v-if="!task?.parentId && showScope"
+        class="stage-goal"
+        :title="arrangement.scope"
       >
-        <DropdownMenuItem
-          v-if="canFocus"
-          @select="emit('focusTask', moveTaskId ?? arrangement.taskId)"
-          >聚焦这件事</DropdownMenuItem
-        >
-        <DropdownMenuItem
-          v-if="previousTaskId"
-          :disabled="movingGroup"
-          @select="
-            emit('moveGroup', moveTaskId ?? arrangement.taskId, previousTaskId)
-          "
-          >上移安排</DropdownMenuItem
-        >
-        <DropdownMenuItem
-          v-if="nextTaskId"
-          :disabled="movingGroup"
-          @select="
-            emit('moveGroup', moveTaskId ?? arrangement.taskId, nextTaskId)
-          "
-          >下移安排</DropdownMenuItem
-        >
-        <DropdownMenuItem
-          v-if="canRemove && (arrangement.recurrence || arrangement.done)"
-          @select="unschedule(arrangement)"
-          >{{
-            arrangement.recurrence ? "跳过今天" : "移出当日"
-          }}</DropdownMenuItem
-        >
-        <DropdownMenuItem
-          v-if="!arrangement.done"
-          @select="emit('defer', arrangement.taskId)"
-          >移到近期任务</DropdownMenuItem
-        >
-      </TaskMenu>
-      <TaskProgress
-        v-if="task && !task.parentId"
-        :task="task"
-        :date="arrangement.date"
-        :progress="
-          readProgress(
-            task,
-            arrangement.recurrence ? arrangement.date : undefined,
-          )
-        "
-        @choose="
-          emit(
-            'changeProgress',
-            task.id,
-            $event,
-            arrangement.recurrence ? arrangement.date : undefined,
-          )
-        "
-      />
+        今日目标 · {{ arrangement.scope }}
+      </p>
     </div>
-    <p
-      v-if="!task?.parentId && showScope"
-      class="stage-goal"
-      :title="arrangement.scope"
-    >
-      今日目标 · {{ arrangement.scope }}
-    </p>
     <component
       :is="collapseChildren ? 'details' : 'div'"
       v-if="childRows.length"
       class="task-children-container"
     >
-      <summary v-if="collapseChildren">
-        展开子任务（{{ children.length }}）
-      </summary>
+      <summary v-if="collapseChildren">展开子任务</summary>
       <ul class="task-children" :aria-label="`${title}的子任务`">
-        <li
-          v-for="{ item: child, depth } in childRows"
-          :key="child.taskId"
-          class="task-child-row"
-          :class="{
-            'child-focused': child.taskId === focusedTaskId,
-            'unscheduled-child': !child.item,
-          }"
-          :style="{ '--task-indent': `${Math.min(depth - 1, 3) * 12}px` }"
+        <TaskChildRow
+          v-for="{ item: child, branch, hasChildren } in childRows"
+          :key="child.task.id"
+          :task="child.task"
+          :arrangement="child.item"
+          :read-progress="readProgress"
+          :date="arrangement.date"
+          :branch="branch"
+          :has-children="hasChildren"
+          :focused="child.task.id === focusedTaskId"
+          @edit="emit('edit', $event)"
+          @edit-menu="emit('editMenu', $event)"
+          @delete="emit('deleteTask', $event)"
+          @focus-stage="emit('focusStage', $event)"
         >
           <template v-if="child.item">
-            <span
-              v-if="store.isRecurrenceStopped(child.item.taskId)"
-              class="child-check"
+            <DropdownMenuItem
+              v-if="!child.item.done && child.item.taskId !== focusedTaskId"
+              @select="emit('focusTask', child.task.id)"
+              >聚焦这件事</DropdownMenuItem
             >
-              <CirclePause
-                class="recurrence-stopped-icon"
-                :size="17"
-                role="img"
-                aria-label="已停止重复"
-              />
-            </span>
-            <button
-              v-else
-              type="button"
-              class="check child-check"
-              :disabled="completionLocked(child.item, child.item.task)"
-              :aria-label="`${child.item.done ? '恢复' : '完成'}子任务${arrangementKind(child.item) ? '本次安排' : ''}：${child.title}`"
-              :aria-pressed="child.item.done"
-              :data-stage-task-id="child.item.taskId"
-              @click="toggleCompletion(child.item, $event.detail === 0)"
+            <DropdownMenuItem
+              v-if="childMoves.get(child.task.id)?.previous"
+              @select="
+                move(child.task.id, childMoves.get(child.task.id)?.previous)
+              "
+              >上移子任务</DropdownMenuItem
             >
-              <SquareCheck v-if="child.item.done" :size="17" /><Square
-                v-else
-                :size="17"
-              />
-            </button>
-            <div class="task-child-copy">
-              <div class="task-title-line">
-                <button
-                  class="task-child-name"
-                  type="button"
-                  :data-transfer-task="
-                    child.item.done ? undefined : child.taskId
-                  "
-                  data-transfer-from="pending"
-                  :title="
-                    child.item.scope === child.title
-                      ? child.title
-                      : `${child.title} · ${child.item.scope}`
-                  "
-                  @click="openDetails(child.item.task)"
-                >
-                  {{ child.title }}
-                </button>
-                <span
-                  v-if="arrangementKind(child.item)"
-                  class="recurrence-tag"
-                  >{{ arrangementKind(child.item) }}</span
-                >
-                <TaskImportanceBadge
-                  v-if="child.item.task"
-                  :importance="child.item.task.importance"
-                />
-                <small
-                  v-if="child.item.scope !== child.title"
-                  class="task-inline-scope"
-                  :title="child.item.scope"
-                  >{{ child.item.scope }}</small
-                >
-              </div>
-            </div>
-            <TaskMenu
-              v-if="child.item.task"
-              :task="child.item.task"
-              arrangement
-              @edit="emit('editMenu', $event)"
-              @delete="emit('deleteTask', $event)"
+            <DropdownMenuItem
+              v-if="childMoves.get(child.task.id)?.next"
+              @select="move(child.task.id, childMoves.get(child.task.id)?.next)"
+              >下移子任务</DropdownMenuItem
             >
-              <DropdownMenuItem
-                v-if="!child.item.done && child.item.taskId !== focusedTaskId"
-                @select="emit('focusTask', child.item.taskId)"
-                >聚焦这件事</DropdownMenuItem
-              >
-              <DropdownMenuItem
-                v-if="childMoves.get(child.item.taskId)?.previous"
-                @select="
-                  move(
-                    child.item.taskId,
-                    childMoves.get(child.item.taskId)?.previous,
-                  )
-                "
-                >上移子任务</DropdownMenuItem
-              >
-              <DropdownMenuItem
-                v-if="childMoves.get(child.item.taskId)?.next"
-                @select="
-                  move(
-                    child.item.taskId,
-                    childMoves.get(child.item.taskId)?.next,
-                  )
-                "
-                >下移子任务</DropdownMenuItem
-              >
-              <DropdownMenuItem
-                v-if="Boolean(child.item.recurrence) !== child.item.done"
-                @select="unschedule(child.item, arrangement.taskId)"
-                >{{
-                  child.item.recurrence ? "跳过今天" : "移出当日"
-                }}</DropdownMenuItem
-              >
-              <DropdownMenuItem
-                v-if="!child.item.done"
-                @select="emit('defer', child.taskId)"
-                >移到近期任务</DropdownMenuItem
-              >
-            </TaskMenu>
+            <DropdownMenuItem
+              v-if="Boolean(child.item.recurrence) !== child.item.done"
+              @select="unschedule(child.item, arrangement.taskId)"
+              >{{
+                child.item.recurrence ? "跳过今天" : "移出当日"
+              }}</DropdownMenuItem
+            >
+            <DropdownMenuItem
+              v-if="!child.item.done"
+              @select="emit('defer', child.task.id)"
+              >移到近期任务</DropdownMenuItem
+            >
           </template>
-          <template v-else>
-            <div class="task-child-copy task-title-line">
-              <button
-                class="task-child-name"
-                type="button"
-                :title="child.title"
-                @click="emit('edit', child.task)"
-              >
-                {{ child.title }}
-              </button>
-              <TaskImportanceBadge :importance="child.task.importance" />
-            </div>
-            <small>{{
-              taskStatusLabel(
-                Boolean(store.recurrences.get(child.taskId)),
-                readProgress(child.task).done,
-              )
-            }}</small>
-            <TaskMenu
-              :task="child.task"
-              @edit="emit('editMenu', $event)"
-              @delete="emit('deleteTask', $event)"
-            />
-          </template>
-        </li>
+        </TaskChildRow>
       </ul>
     </component>
   </article>

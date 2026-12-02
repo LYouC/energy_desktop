@@ -26,9 +26,18 @@ export function taskGroups<T>(
 export function taskGroupRows<T>(
   groups: TaskGroup<T>[],
   depth = 0,
-): { item: T; depth: number }[] {
-  return groups.flatMap(({ item, children }) => [
-    { item, depth },
-    ...taskGroupRows(children, depth + 1),
-  ]);
+  ancestors: readonly boolean[] = [],
+): {
+  item: T;
+  depth: number;
+  branch: readonly boolean[];
+  hasChildren: boolean;
+}[] {
+  return groups.flatMap(({ item, children }, index) => {
+    const branch = depth ? [...ancestors, index === groups.length - 1] : [];
+    return [
+      { item, depth, branch, hasChildren: children.length > 0 },
+      ...taskGroupRows(children, depth + 1, branch),
+    ];
+  });
 }

@@ -131,7 +131,6 @@ for (const repeating of [false, true]) {
     f.done("丙", true, date);
     assert.equal(f.read("父").percent, 99);
     const progress = f.read("父");
-    assert.equal(progress.completedChildren, progress.childCount);
     assert.equal(progress.done, false);
     f.done("甲", false, date);
     f.done("乙", false, date);
