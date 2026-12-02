@@ -30,7 +30,6 @@ export function upcomingTasks(state: State, today: string, through: string) {
       id,
       title,
       parentId,
-      status,
       importance,
       startDate,
       expectedDate,
@@ -47,7 +46,6 @@ export function upcomingTasks(state: State, today: string, through: string) {
           id,
           title,
           parentId,
-          status,
           importance,
           startDate,
           expectedDate,
@@ -82,8 +80,8 @@ export function tasksForAgent(
 }
 
 export function taskAttributesForAgent<T extends Task>(task: T) {
-  const { status, ...attributes } = task;
-  return { ...attributes, ...(task.recurrence ? {} : { status }) };
+  const { progressStage, ...attributes } = task;
+  return { ...attributes, ...(task.recurrence ? {} : { progressStage }) };
 }
 
 export function refersToCurrentTasks(
@@ -114,21 +112,11 @@ export function buildContext(state: State, sessionId: string, date?: string) {
     energy: state.energy,
     preferences: state.preferences,
     recentResults: tasks
-      .filter(
-        (task) =>
-          !task.recurrence && ["done", "abandoned"].includes(task.status),
-      )
+      .filter((task) => !task.recurrence && !isTaskOpen(task))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .slice(0, 10),
     today: state.arrangements
-      .filter(
-        (item) =>
-          item.date === date &&
-          taskIds.has(item.taskId) &&
-          (item.recurrence ||
-            tasksById.get(item.taskId)?.recurrence ||
-            tasksById.get(item.taskId)?.status !== "abandoned"),
-      )
+      .filter((item) => item.date === date && taskIds.has(item.taskId))
       .map((item) => arrangementForAgent(item, tasksById.get(item.taskId))),
     dueToday: unscheduledTasksDue(state, date),
     skippedToday: state.skippedOccurrences

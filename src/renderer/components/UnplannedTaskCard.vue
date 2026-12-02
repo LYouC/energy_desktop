@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import { Repeat2, Square, SquareCheck } from "lucide-vue-next";
 import { DropdownMenuItem } from "reka-ui";
-import type { Task } from "../../domain/model";
-import type { TaskProgress } from "../../domain/progress";
+import type { ProgressStage, Task } from "../../domain/model";
+import type { TaskProgress as Progress } from "../../domain/progress";
 import TaskDates from "./TaskDates.vue";
 import TaskImportanceBadge from "./TaskImportanceBadge.vue";
 import TaskMenu from "./TaskMenu.vue";
-import TaskProgressBar from "./TaskProgressBar.vue";
+import TaskProgress from "./TaskProgress.vue";
 
 defineProps<{
   task: Task;
-  progress: TaskProgress;
+  progress: Progress;
+  date: string;
   done?: boolean;
   recurring?: boolean;
 }>();
@@ -21,6 +22,7 @@ const emit = defineEmits<{
   delete: [id: string];
   advance: [id: string];
   history: [id: string];
+  changeProgress: [taskId: string, stage: ProgressStage, due?: string];
 }>();
 </script>
 
@@ -65,7 +67,6 @@ const emit = defineEmits<{
         :end="task.expectedDate"
         :importance="task.importance"
       />
-      <TaskProgressBar v-if="!task.parentId" :progress="progress" />
     </div>
     <TaskMenu
       :task="task"
@@ -77,5 +78,14 @@ const emit = defineEmits<{
         >加入待推进</DropdownMenuItem
       >
     </TaskMenu>
+    <TaskProgress
+      v-if="!task.parentId"
+      :task="task"
+      :progress="progress"
+      :date="date"
+      @choose="
+        emit('changeProgress', task.id, $event, progress.roundDate ?? undefined)
+      "
+    />
   </li>
 </template>

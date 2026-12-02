@@ -187,7 +187,7 @@ export async function generateAgentTurn(options: {
     messages.push({ role: "user", content: userText });
   const prepareTurn = tool({
     description:
-      "纯交流用 conversation 和空 actions。执行或提出方案用 changes。普通任务的字段和日程一起用一条 adjustTask 提交目标状态。明确授权用 mode:direct，待确认用 mode:proposal 并填写整卡理由。拆分、改派或重复任务的待确认动作放进一个 type:proposal 项。程序预演后根据回执回复。",
+      "纯交流用 conversation 和空 actions。执行或提出方案用 changes。普通任务的字段和日程一起用一条 adjustTask 提交目标状态。明确授权用 mode:direct，待确认用 mode:proposal 并填写整卡理由。普通任务通过 setTaskDone 完成或撤销。完成、拆分、改派或重复任务的待确认动作放进一个 type:proposal 项。程序预演后根据回执回复。",
     inputSchema: decisionSchema,
     execute: async ({ intent, actions, memory: nextMemory }) => {
       if (prepared) throw new Error("本轮决定已准备完成，请根据回执回复。");
@@ -298,7 +298,7 @@ export async function generateAgentTurn(options: {
           tasks: changedTasks.map(
             ({
               title,
-              status,
+              progressStage,
               startDate,
               expectedDate,
               description,
@@ -306,7 +306,7 @@ export async function generateAgentTurn(options: {
               recurrence,
             }) => ({
               title,
-              ...(recurrence ? {} : { status }),
+              ...(recurrence ? {} : { progressStage }),
               startDate,
               expectedDate,
               description,
@@ -382,7 +382,6 @@ export async function generateAgentTurn(options: {
                       done,
                       descendantIds,
                     }) => {
-                      const { parentId, ...fields } = patch ?? {};
                       return {
                         label,
                         type,
@@ -392,12 +391,7 @@ export async function generateAgentTurn(options: {
                         fromTaskTitle,
                         targetTaskTitle,
                         originalScope,
-                        patch: patch && {
-                          ...fields,
-                          parentTitle: parentId
-                            ? nextTasks.get(parentId)?.title
-                            : parentId,
-                        },
+                        patch,
                         recurrence,
                         children,
                         done,

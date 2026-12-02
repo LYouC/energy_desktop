@@ -128,7 +128,7 @@ await run(
   "英语好烦，成本中心这个词看不懂，先帮我理解一下。",
   (next) => {
     assert.deepEqual(next.arrangements, planned.arrangements);
-    assert.equal(next.tasks[0].status, "todo");
+    assert.equal(next.tasks[0].progressStage, 0);
   },
 );
 await run(

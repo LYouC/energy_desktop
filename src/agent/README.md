@@ -45,7 +45,9 @@ SiliconFlow 使用已验证的 `enable_thinking:false` 工具调用配置。服�
 
 `prepareTurn.actions` 用 `adjustTask` 一次提交普通任务的字段与日程目标，包含 `taskId`、`mode`、`patch` 和 `arrangements`。只写要改的值。`arrangements` 用 `{ fromDate, target: { date, scope } }` 修改已有安排，可省略未变的日期或范围。取消填 `target: null`。新增时省略 `fromDate`，`target.date` 必填，未提供范围时使用任务名称。移期目标有安排时退回冲突。
 
-`createTask` 建立任务，`split` 拆成可独立完成的子任务，`updateArrangement` 将已有安排改派给另一任务，`resolve` 接受或拒绝整张调整卡。需要将新子任务安排到当天时填 `split.children[].todayScope`。
+`createTask` 建立独立任务，`split` 为指定任务追加可独立完成的子任务。一次性任务用 `setTaskDone` 完成或撤销，回执用 `progressStage` 表示档位。
+
+`updateArrangement` 将已有安排改派给另一任务，`resolve` 接受或拒绝整张调整卡。需要将新子任务安排到当天时填 `split.children[].todayScope`。
 
 `readUpcomingTasks({days})` 从本轮工作区日期的次日开始，默认查七天，返回 `from/through/tasks`。查询复用今日入队资格，并排除预计今天完成的任务。按预计起止日期或窗口内未完成的普通安排命中，返回任务属性和窗口内待推进安排的日期与范围。对当天安排和预计今天完成的未安排任务之外的已有任务提出新增今日安排时，整项安排和拆分后将子任务安排到今天都须选用本轮查询的候选。接受普通安排时使用卡片记录的目标日期，新增整项安排会校验该日期的入队资格。新增安排默认保留原安排与预计日期。移期要求原日期存在有效安排，且原日期与目标日期不同。
 

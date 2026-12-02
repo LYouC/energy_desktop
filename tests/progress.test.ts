@@ -74,7 +74,7 @@ function fixture() {
   };
 }
 
-test("手动档位可与暂停等待并存，关闭后保留，勾选和最后一档可以互换", () => {
+test("手动档位关闭后保留，勾选和最后一档可以互换", () => {
   const f = fixture();
   f.add("普通");
   f.add("重复", null, {
@@ -82,9 +82,12 @@ test("手动档位可与暂停等待并存，关闭后保留，勾选和最后�
   });
   assert.equal(f.task("普通").progressEnabled, false);
   assert.equal(f.task("重复").progressEnabled, false);
-  f.save("普通", { status: "waiting" });
-  f.stage("普通", 3);
-  assert.equal(f.task("普通").status, "waiting");
+  f.save("普通", { progressEnabled: true });
+  f.execute({
+    type: "setTaskProgress",
+    taskId: "普通",
+    progress: { stage: 3 },
+  });
   f.save("普通", { progressEnabled: false });
   f.save("普通", { progressEnabled: true });
   assert.equal(f.read("普通").stage, 3);
@@ -127,7 +130,9 @@ for (const repeating of [false, true]) {
     assert.equal(f.read("父").percent, 66);
     f.done("丙", true, date);
     assert.equal(f.read("父").percent, 99);
-    assert.equal(f.read("父").allChildrenDone, true);
+    const progress = f.read("父");
+    assert.equal(progress.completedChildren, progress.childCount);
+    assert.equal(progress.done, false);
     f.done("甲", false, date);
     f.done("乙", false, date);
     f.stage("乙", 2, date);
@@ -156,7 +161,7 @@ for (const repeating of [false, true]) {
     assert.equal(f.task("丙").progressWeight, 0.35);
     f.execute({ type: "deleteTask", id: "甲" });
     f.execute({ type: "deleteTask", id: "乙" });
-    f.save("丙", { parentId: null });
+    f.execute({ type: "deleteTask", id: "丙" });
     assert.equal(f.read("父").automatic, false);
     assert.equal(f.read("父").stage, 0);
   });
@@ -272,10 +277,10 @@ test("Agent 普通恢复与重复轮次撤销共用整组归零规则", () => {
       text: "已恢复。",
       actions: [
         {
-          type: "adjustTask",
+          type: "setTaskDone",
           mode: "direct",
           taskId: "普通",
-          patch: { status: "todo" },
+          done: false,
         },
         {
           type: "setOccurrenceDone",
@@ -293,108 +298,27 @@ test("Agent 普通恢复与重复轮次撤销共用整组归零规则", () => {
     assert.equal(taskProgressReader(state, monday)(task).percent, 0);
 });
 
-test("接受撤销方案前重新核对整组范围，多个调整合并时也会回滚", () => {
+test("同批先添加子任务再接受旧完成范围时整批回滚", () => {
   const f = fixture();
   f.add("普通");
-  f.add("重复", null, { recurrence: { type: "daily" } });
-  f.add("待移动");
   f.done("普通");
-  f.done("重复", true, monday);
   const state = applyAgentTurn(
     f.state,
     f.state.activeSessionId,
-    "先看看调整方案。",
-    {
-      text: "请确认调整。",
-      actions: [
-        {
-          type: "adjustTask",
-          mode: "proposal",
-          reason: "整理所属任务。",
-          taskId: "待移动",
-          patch: { parentId: "重复" },
-        },
-        {
-          type: "proposal",
-          reason: "恢复这轮推进。",
-          actions: [
-            {
-              type: "setOccurrenceDone",
-              taskId: "重复",
-              date: monday,
-              done: false,
-            },
-          ],
-        },
-        {
-          type: "adjustTask",
-          mode: "proposal",
-          reason: "重新推进任务。",
-          taskId: "普通",
-          patch: { status: "todo" },
-        },
-      ],
-    },
-    undefined,
-    monday,
-  );
-  const proposal = state.proposals.at(-1)!;
-  const [move, repeat, ordinary] = proposal.cards;
-  const accept = (input: typeof state, cardIds: string[]) =>
-    applyCommand(
-      input,
-      { type: "resolve", proposalId: proposal.id, cardIds, accept: true },
-      monday,
-    );
-  assert.throws(
-    () => accept(state, [move.id, repeat.id]),
-    /子任务的完成范围已变化/,
-  );
-  assert.equal(state.tasks.find(({ id }) => id === "待移动")?.parentId, null);
-  const withChild = applyCommand(
-    state,
-    {
-      type: "saveTask",
-      task: { ...newTask("普通"), title: "提交方案后添加" },
-    },
-    monday,
-  );
-  assert.throws(
-    () => accept(withChild, [ordinary.id]),
-    /子任务的完成范围已变化/,
-  );
-});
-
-test("同时接受跨组移动与旧轮次完成时，整批回滚", () => {
-  const f = fixture();
-  for (const id of ["来源", "目标"])
-    f.add(id, null, { recurrence: { type: "daily" } });
-  f.add("分组", "来源");
-  f.add("叶子", "分组");
-  const state = applyAgentTurn(
-    f.state,
-    f.state.activeSessionId,
-    "先让我确认调整。",
+    "先看方案。",
     {
       text: "请确认。",
       actions: [
         {
-          type: "adjustTask",
-          mode: "proposal",
-          reason: "调整所属。",
-          taskId: "分组",
-          patch: { parentId: "目标" },
-        },
-        {
           type: "proposal",
-          reason: "记录当前轮次。",
+          reason: "调整子任务并重新推进。",
           actions: [
             {
-              type: "setOccurrenceDone",
-              taskId: "叶子",
-              date: monday,
-              done: true,
+              type: "split",
+              taskId: "普通",
+              children: [{ title: "新增子任务" }],
             },
+            { type: "setTaskDone", taskId: "普通", done: false },
           ],
         },
       ],
@@ -410,13 +334,13 @@ test("同时接受跨组移动与旧轮次完成时，整批回滚", () => {
         {
           type: "resolve",
           proposalId: proposal.id,
-          cardIds: proposal.cards.map(({ id }) => id),
+          cardIds: [proposal.cards[0].id],
           accept: true,
         },
         monday,
       ),
-    /重复轮次所属任务已变化/,
+    /子任务的完成范围已变化/,
   );
-  assert.equal(state.tasks.find(({ id }) => id === "分组")?.parentId, "来源");
-  assert.deepEqual(state.repeatTaskProgress, []);
+  assert.equal(state.tasks.length, 1);
+  assert.equal(state.tasks[0].progressStage, 4);
 });

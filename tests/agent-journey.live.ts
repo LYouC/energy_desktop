@@ -168,8 +168,8 @@ if (parentId) {
       );
       assert.equal(next.tasks.length, before.tasks.length);
       assert.notEqual(
-        next.tasks.find((t) => t.id === parentId)?.status,
-        "done",
+        next.tasks.find((t) => t.id === parentId)?.progressStage,
+        4,
       );
       assert(turn.text.length > 30, "应给出可讨论的具体入口");
     },
@@ -183,7 +183,7 @@ if (parentId) {
       const questions = next.tasks.find((task) => task.id === today[0].taskId);
       assert(questions, "今日安排应指向子任务");
       assert.notEqual(questions.id, outlineTaskId);
-      assert.notEqual(questions.status, "done");
+      assert.notEqual(questions.progressStage, 4);
       assert(
         [parentId, outlineTaskId].includes(questions.parentId ?? ""),
         "列出讨论问题应是报告或提纲的子任务",
@@ -194,7 +194,7 @@ if (parentId) {
       assert.match(parent.description, /复盘/);
       assert.match(parent.description, /周五|星期五|2026-\d{2}-\d{2}/);
       assert.equal(parent.expectedDate, originalExpectedDate);
-      assert.notEqual(parent.status, "done");
+      assert.notEqual(parent.progressStage, 4);
     },
   );
   await run(
@@ -202,12 +202,12 @@ if (parentId) {
     "三个问题列出来了，今天先到这里，完整提纲还没做。记一下停点，下次继续。",
     (before, next) => {
       assert.notEqual(
-        next.tasks.find((t) => t.id === parentId)?.status,
-        "done",
+        next.tasks.find((t) => t.id === parentId)?.progressStage,
+        4,
       );
       const outline = next.tasks.find((task) => task.id === outlineTaskId);
       assert(outline, "保留未完成的提纲任务");
-      assert.notEqual(outline.status, "done");
+      assert.notEqual(outline.progressStage, 4);
       const previousToday = before.arrangements.filter(
         (a) => a.date === localDate(),
       );
@@ -220,8 +220,8 @@ if (parentId) {
       );
       assert.notEqual(finished?.id, parentId);
       assert.equal(
-        finished?.status,
-        "done",
+        finished?.progressStage,
+        4,
         "本轮列出三个问题的子任务应标记完成",
       );
       const recorded = next.tasks.map((t) => t.description).join(" ");
@@ -236,8 +236,8 @@ if (parentId) {
     (before, next, turn) => {
       assert.equal(next.tasks.length, before.tasks.length);
       assert.notEqual(
-        next.tasks.find((t) => t.id === parentId)?.status,
-        "done",
+        next.tasks.find((t) => t.id === parentId)?.progressStage,
+        4,
       );
       assert.match(turn.text, /问题|提纲/);
       assert.deepEqual(

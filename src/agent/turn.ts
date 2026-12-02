@@ -46,7 +46,7 @@ const recurrence = recurrenceRuleSchema.describe(
 const agentTaskPatchSchema = taskPatchSchema
   .strict()
   .describe(
-    "仅填写要修改的名称、状态、预计开始startDate、预计完成expectedDate、说明description、所属任务parentId。预计日期仅用于顶层一次性任务，日期为YYYY-MM-DD或空字符串，未知可省略。说明为完整新文本，保留仍有效的目标、事实、硬截止和停点。系统维护id/version/updatedAt。",
+    "仅填写要修改的名称、预计开始startDate、预计完成expectedDate、说明description。预计日期仅用于顶层一次性任务，日期为YYYY-MM-DD或空字符串，未知可省略。说明为完整新文本，保留仍有效的目标、事实、硬截止和停点。系统维护id/version/updatedAt。",
   );
 
 const arrangementTargetSchema = z
@@ -139,6 +139,11 @@ const taskOperations = [
       .boolean()
       .describe("true 同时完成当天适用的后代，false 只撤销所选轮次。"),
   }),
+  z.strictObject({
+    type: z.literal("setTaskDone"),
+    taskId: taskIdSchema,
+    done: z.boolean().describe("true 完成一次性任务，false 撤销完成。"),
+  }),
   z.strictObject({ type: z.literal("skipOccurrence"), ...occurrenceTarget }),
   z.strictObject({ type: z.literal("restoreOccurrence"), ...occurrenceTarget }),
 ] as const;
@@ -199,7 +204,8 @@ const recurringChangeLabels: Partial<
   deleteRecurringTask: "删除重复任务",
   stopRecurrence: "停止重复",
   resumeRecurrence: "恢复重复",
-  setOccurrenceDone: "记录轮次完成状态",
+  setOccurrenceDone: "记录轮次完成",
+  setTaskDone: "记录任务完成",
   skipOccurrence: "跳过今天",
   restoreOccurrence: "撤销今日移除",
 };
@@ -211,8 +217,7 @@ function buildAdjustmentChanges(
   patch: NonNullable<TaskAdjustment["patch"]>,
   today: string,
 ): Change[] {
-  if (patch.parentId === undefined ? task.parentId : patch.parentId)
-    checkChildTaskDates(patch);
+  if (task.parentId) checkChildTaskDates(patch);
   if (effectiveRecurrences(state.tasks).get(task.id)) {
     if (action.arrangements)
       throw new Error("请通过规则或当前轮次调整重复任务。");
@@ -240,10 +245,6 @@ function buildAdjustmentChanges(
       date: "",
       scope: "",
       patch: changedPatch,
-      ...(changedPatch.status &&
-      (changedPatch.status === "done" || task.status === "done")
-        ? { descendantIds: taskDescendantIds(state.tasks, task.id) }
-        : {}),
     });
 
   const arrangements = new Map(
@@ -333,12 +334,6 @@ export function applyAgentTurn(
     state = applyCommand(state, command, date);
   };
   const references = new Map<string, string>();
-  const taskPatch = (patch: z.infer<typeof taskPatchSchema>) => ({
-    ...patch,
-    ...(patch.parentId
-      ? { parentId: references.get(patch.parentId) ?? patch.parentId }
-      : {}),
-  });
   const createdTitles = new Set<string>();
   const proposal: Proposal = {
     id: crypto.randomUUID(),
@@ -372,13 +367,7 @@ export function applyAgentTurn(
     return task;
   };
   const adjustmentChanges = (task: Task, action: TaskAdjustment) =>
-    buildAdjustmentChanges(
-      state,
-      task,
-      action,
-      taskPatch(action.patch ?? {}),
-      date,
-    );
+    buildAdjustmentChanges(state, task, action, action.patch ?? {}, date);
 
   const operationChange = (action: TaskOperation, source: Task): Change => {
     const recurrences = effectiveRecurrences(state.tasks);
@@ -426,7 +415,8 @@ export function applyAgentTurn(
     let descendantIds: string[] | undefined;
     if (
       action.type === "deleteRecurringTask" ||
-      action.type === "setOccurrenceDone"
+      action.type === "setOccurrenceDone" ||
+      action.type === "setTaskDone"
     ) {
       descendantIds = taskDescendantIds(state.tasks, source.id);
       if (
@@ -454,9 +444,8 @@ export function applyAgentTurn(
             : "",
       scope: "scope" in action ? action.scope : "",
       children: action.type === "split" ? action.children : [],
-      ...(action.type === "setOccurrenceDone"
-        ? { done: action.done, asOfDate: date }
-        : {}),
+      ...("done" in action ? { done: action.done } : {}),
+      ...(action.type === "setOccurrenceDone" ? { asOfDate: date } : {}),
       ...(action.type === "updateRecurrence"
         ? { recurrence: action.recurrence }
         : {}),
@@ -471,18 +460,14 @@ export function applyAgentTurn(
   )[] = [];
   for (const action of turn.actions) {
     if (action.type === "createTask") {
-      if (action.recurrence) {
-        if (action.patch.parentId)
-          throw new Error("子任务沿用父任务的重复规则。");
-        checkRecurringTaskPatch(action.patch);
-      }
+      if (action.recurrence) checkRecurringTaskPatch(action.patch);
       const duplicate = state.tasks.find(
         (t) => t.title.trim() === action.title.trim(),
       );
       if (duplicate) throw new Error("同名任务已存在，请关联已有任务再更新。");
       const task = {
         ...newTask(),
-        ...taskPatch(action.patch),
+        ...action.patch,
         title: action.title,
         ...(action.recurrence ? { recurrence: action.recurrence } : {}),
       };

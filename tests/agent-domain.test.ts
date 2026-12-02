@@ -13,7 +13,7 @@ function fixture() {
   });
 }
 
-test("Agent按六项属性创建任务，日期不隐式产生每日安排", () => {
+test("Agent创建独立任务，日期不隐式产生每日安排", () => {
   const initial = emptyState();
   const next = applyAgentTurn(
     initial,
@@ -30,7 +30,6 @@ test("Agent按六项属性创建任务，日期不隐式产生每日安排", () 
             description: "交付可讨论的初稿，硬截止2026-11-25下午三点",
             startDate: "2026-11-18",
             expectedDate: "2026-11-23",
-            status: "doing",
           },
         },
       ],
@@ -38,7 +37,8 @@ test("Agent按六项属性创建任务，日期不隐式产生每日安排", () 
   );
   assert.equal(next.tasks[0].startDate, "2026-11-18");
   assert.equal(next.tasks[0].expectedDate, "2026-11-23");
-  assert.equal(next.tasks[0].status, "doing");
+  assert.equal(next.tasks[0].progressStage, 0);
+  assert.equal(next.tasks[0].parentId, null);
   assert.match(next.tasks[0].description, /硬截止2026-11-25/);
   assert.deepEqual(next.arrangements, []);
   assert.deepEqual(
@@ -47,7 +47,7 @@ test("Agent按六项属性创建任务，日期不隐式产生每日安排", () 
   );
 });
 
-test("Agent同轮新建父子任务可用临时引用指定所属任务", () => {
+test("Agent同轮新建任务并通过临时引用追加子任务", () => {
   const initial = emptyState();
   const next = applyAgentTurn(
     initial,
@@ -64,9 +64,9 @@ test("Agent同轮新建父子任务可用临时引用指定所属任务", () => 
           mode: "direct",
         },
         {
-          type: "createTask",
-          title: "资料整理",
-          patch: { parentId: "report" },
+          type: "split",
+          taskId: "report",
+          children: [{ title: "资料整理" }],
           mode: "direct",
         },
       ],
@@ -75,7 +75,7 @@ test("Agent同轮新建父子任务可用临时引用指定所属任务", () => 
   assert.equal(next.tasks[1].parentId, next.tasks[0].id);
 });
 
-test("Agent 拆分支持简单子任务及说明和状态，拒绝子任务预计日期", () => {
+test("Agent 拆分支持简单子任务及说明，拒绝子任务预计日期", () => {
   const state = fixture();
   const split = {
     type: "split",
@@ -86,7 +86,6 @@ test("Agent 拆分支持简单子任务及说明和状态，拒绝子任务预�
       {
         title: "准备初稿",
         description: "整理出两页内容",
-        status: "doing",
       },
     ],
   };
@@ -98,7 +97,7 @@ test("Agent 拆分支持简单子任务及说明和状态，拒绝子任务预�
   assert.equal(next.tasks[2].description, "整理出两页内容");
   assert.equal(next.tasks[2].startDate, "");
   assert.equal(next.tasks[2].expectedDate, "");
-  assert.equal(next.tasks[2].status, "doing");
+  assert.equal(next.tasks[2].progressStage, 0);
   assert.equal(next.tasks[2].parentId, state.tasks[0].id);
   const before = structuredClone(state);
   assert.throws(
@@ -215,12 +214,12 @@ test("A20 今日优化同时看到已安排和待安排任务，部分推进整�
     date,
   );
   assert.equal(
-    finished.tasks.find(({ id }) => id === child.id)?.status,
-    "done",
+    finished.tasks.find(({ id }) => id === child.id)?.progressStage,
+    4,
   );
   assert.equal(
-    finished.tasks.find(({ id }) => id === parent.id)?.status,
-    "todo",
+    finished.tasks.find(({ id }) => id === parent.id)?.progressStage,
+    0,
   );
 });
 
@@ -232,6 +231,8 @@ test("Agent 动作与草稿拒绝未知字段", () => {
     "importance",
     "background",
     "dependencies",
+    "status",
+    "parentId",
   ]) {
     assert.equal(
       agentTurnSchema.safeParse({
@@ -975,7 +976,7 @@ test("普通任务目标日程可改范围和取消，冲突或最终字段不�
   );
   assert.throws(
     () => adjust({ patch: { status: "done" }, arrangements: schedules }),
-    /请先恢复任务/,
+    /Unrecognized key/,
   );
   assert.deepEqual(state, before);
   const next = adjust({ arrangements: schedules });
@@ -1249,7 +1250,7 @@ test("自然确认可采用模型整理的标题与说明", () => {
   });
   assert.equal(next.tasks.at(-1)?.description, "整理出用于项目复盘的材料目录");
   assert.equal(next.tasks.at(-1)?.title, "整理项目复盘材料");
-  assert.equal(next.tasks.at(-1)?.status, "todo");
+  assert.equal(next.tasks.at(-1)?.progressStage, 0);
   assert.equal(state.tasks.length, 1);
 });
 

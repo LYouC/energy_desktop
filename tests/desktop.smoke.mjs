@@ -105,9 +105,7 @@ try {
   await page.getByRole("button", { name: "保存设置" }).click();
   await page.screenshot({ path: "test-results/desktop-light.png" });
   await page.getByRole("button", { name: /所有任务/ }).click();
-  await page.locator(".task-list-row").filter({ hasText: "英语练习" }).click();
-  await page.getByLabel("任务状态").selectOption("done");
-  await page.getByRole("button", { name: "保存任务", exact: true }).click();
+  await page.getByRole("checkbox", { name: "英语练习的整体完成状态" }).click();
   await page.getByLabel("按完成状态筛选").selectOption("done");
   await expect(page.locator(".task-list-row")).toHaveCount(1);
   await expect(page.locator(".task-list-row")).toContainText("英语练习");

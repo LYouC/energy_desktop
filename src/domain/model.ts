@@ -6,13 +6,6 @@ export const energyLabels = [
   "有些疲惫",
   "需要恢复",
 ] as const;
-export const statusLabels = {
-  todo: "未开始",
-  doing: "进行中",
-  waiting: "暂停 / 等待",
-  done: "整体完成",
-  abandoned: "主动放弃",
-} as const;
 const taskImportance = z.enum(["high", "medium", "low", "optional"]);
 const taskImportanceSchema = taskImportance.nullable();
 export const importanceLabels: Record<
@@ -61,7 +54,7 @@ const progressSelectionSchema = z.strictObject({
   stage: progressStageSchema,
   date: recurrenceDate.optional(),
 });
-export const taskSchema = z.object({
+export const taskSchema = z.strictObject({
   id: z.string(),
   version: z.number().int(),
   title: z.string().trim().min(1).max(200),
@@ -76,16 +69,18 @@ export const taskSchema = z.object({
   expectedDate: z
     .string()
     .describe("顶层一次性任务的预计完成日期，YYYY-MM-DD，未知用空字符串。"),
-  status: z.enum(["todo", "doing", "waiting", "done", "abandoned"]),
   importance: taskImportanceSchema,
   progressEnabled: z.boolean(),
   progressWeight: z.number().min(0.01).max(0.99).multipleOf(0.01).nullable(),
-  progressStage: z.literal([0, 1, 2, 3]),
+  progressStage: progressStageSchema,
   recurrence: recurrenceRuleSchema.optional(),
   parentId: z.string().nullable(),
   updatedAt: z.string(),
 });
 export type Task = z.infer<typeof taskSchema>;
+export function isTaskDone(task: Task) {
+  return task.progressStage === 4;
+}
 export function taskSubtreeIds(
   tasks: readonly Task[],
   rootIds: Iterable<string>,
@@ -108,26 +103,15 @@ export function taskDescendantIds(tasks: readonly Task[], taskId: string) {
   ids.delete(taskId);
   return [...ids];
 }
-// 重要性和重复规则分别处理，避免由通用属性修改隐式变更。
 export const taskPatchSchema = taskSchema
-  .omit({
-    id: true,
-    version: true,
-    updatedAt: true,
-    importance: true,
-    recurrence: true,
-    progressEnabled: true,
-    progressWeight: true,
-    progressStage: true,
-  })
+  .pick({ title: true, description: true, startDate: true, expectedDate: true })
   .partial();
-export const childTaskSchema = taskPatchSchema
-  .omit({ parentId: true, startDate: true, expectedDate: true })
-  .extend({
-    title: taskSchema.shape.title,
-    description: taskSchema.shape.description.default(""),
-    todayScope: z.string().trim().min(1).optional(),
-  });
+const newChildSchema = taskSchema
+  .pick({ title: true, description: true })
+  .extend({ description: taskSchema.shape.description.default("") });
+export const childTaskSchema = newChildSchema.extend({
+  todayScope: z.string().trim().min(1).optional(),
+});
 // 会话工作记忆由模型整理。待创建内容仍留在会话里，用户接受后才成为真实任务。
 export const agentMemorySchema = z.object({
   summary: z.string().max(6000),
@@ -166,6 +150,7 @@ const changeSchema = z.object({
     "stopRecurrence",
     "resumeRecurrence",
     "setOccurrenceDone",
+    "setTaskDone",
     "skipOccurrence",
     "restoreOccurrence",
   ]),
@@ -306,11 +291,17 @@ export const commandSchema = z.discriminatedUnion("type", [
     type: z.literal("saveTask"),
     task: taskSchema,
     progress: progressSelectionSchema.optional(),
+    children: z.array(newChildSchema).optional(),
   }),
   z.object({ type: z.literal("deleteTask"), id: z.string() }),
   z.object({
     type: z.literal(["stopRecurrence", "resumeRecurrence"]),
     taskId: z.string(),
+  }),
+  z.strictObject({
+    type: z.literal("setTaskProgress"),
+    taskId: z.string(),
+    progress: progressSelectionSchema,
   }),
   z.object({
     type: z.literal("setTaskDone"),
@@ -417,7 +408,6 @@ export function newTask(parentId: string | null = null): Task {
     description: "",
     startDate: "",
     expectedDate: "",
-    status: "todo",
     importance: null,
     progressEnabled: false,
     progressWeight: null,

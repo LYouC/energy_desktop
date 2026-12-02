@@ -27,12 +27,11 @@ import { useWorkspace } from "@/stores/workspace";
 import { recurrenceLabel } from "@/lib/recurrence";
 import { buildContext } from "../../agent/context";
 import {
-  isArrangementPending,
+  isArrangementDone,
   unscheduledTasksDue,
 } from "../../domain/operations";
 import {
   localDate,
-  statusLabels,
   type AdjustmentCard,
   type Change,
   type Proposal,
@@ -60,7 +59,7 @@ const hasPendingToday = computed(() => {
       (item) =>
         item.date === today &&
         tasks.has(item.taskId) &&
-        isArrangementPending(item, tasks.get(item.taskId)),
+        !isArrangementDone(item, tasks.get(item.taskId)),
     )
   );
 });
@@ -303,6 +302,8 @@ function changeSummary(change: Change) {
       return "移除今天未完成的一轮，保留完成记录。";
     case "resumeRecurrence":
       return "按现有规则继续，停止期间不补排。";
+    case "setTaskDone":
+      return change.done ? "完成任务" : "撤销完成";
     case "setOccurrenceDone": {
       const completion = completionDetails(change);
       return `${change.date} · ${change.done ? "完成这次" : "恢复为未完成"}${completion ? `，${completion}` : ""}`;
@@ -344,35 +345,22 @@ function fieldSummaries(
 ) {
   const fields: Record<string, string> = {
     title: "名称",
-    status: "状态",
     startDate: "预计开始",
     expectedDate: "预计完成",
     description: "说明",
-    parentId: "所属任务",
   };
   return Object.entries(patch)
     .filter(([key]) => fields[key])
     .map(([key, value]) => {
       if (key === "expectedDate" && previousExpectedDate !== undefined)
         return `预计完成：${previousExpectedDate || "未设置"} → ${value || "未设置"}`;
-      const display =
-        key === "status"
-          ? statusLabels[value as keyof typeof statusLabels]
-          : key === "parentId" && value
-            ? (store.state.tasks.find((task) => task.id === value)?.title ??
-              value)
-            : value || "清空";
-      return `${fields[key]}：${display}`;
+      return `${fields[key]}：${value || "清空"}`;
     });
 }
 function completionDetails(change: Change) {
   const count = change.descendantIds?.length ?? 0;
   if (!count) return "";
-  const done =
-    change.type === "setOccurrenceDone"
-      ? change.done
-      : change.patch?.status === "done";
-  return done
+  return change.done
     ? `同时完成 ${count} 项子任务`
     : `同时重置 ${count} 项子任务的完成状态和进度`;
 }

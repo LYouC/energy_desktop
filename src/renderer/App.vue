@@ -34,7 +34,7 @@ import ManageBar from "./components/ManageBar.vue";
 import ManageToggle from "./components/ManageToggle.vue";
 import TaskEditor from "./components/TaskEditor.vue";
 import TaskCard from "./components/TaskCard.vue";
-import TaskProgressBar from "./components/TaskProgressBar.vue";
+import TaskProgress from "./components/TaskProgress.vue";
 import TaskDates from "./components/TaskDates.vue";
 import TaskImportanceBadge from "./components/TaskImportanceBadge.vue";
 import TaskMenu from "./components/TaskMenu.vue";
@@ -55,7 +55,6 @@ import {
 } from "../domain/recurrence";
 import {
   isArrangementDone,
-  isArrangementPending,
   deferredTaskIds,
   schedulableTodayTasks,
   unplannedTasksOnDate,
@@ -64,10 +63,11 @@ import {
   localDate,
   newTask,
   energyLabels,
-  statusLabels,
+  isTaskDone,
   importanceLabels,
   type Arrangement,
   type Task,
+  type ProgressStage,
 } from "../domain/model";
 const store = useWorkspace();
 const view = ref<"today" | "all" | "settings">("today");
@@ -183,7 +183,7 @@ function matchesCompletionFilter(task: Task) {
   const done = store.recurrences.get(root.id)
     ? Boolean(repeatStatuses.value.get(root.id)?.undo) ||
       completedTodayIds.value.has(root.id)
-    : root.status === "done";
+    : isTaskDone(root);
   return done === (completionFilter.value === "done");
 }
 const visibleTasks = computed(() =>
@@ -240,9 +240,7 @@ const arrangements = computed(() =>
       const task = tasksById.value.get(item.taskId);
       if (!task) return [];
       const done = isArrangementDone(item, task);
-      return done || isArrangementPending(item, task)
-        ? [{ ...item, task, done }]
-        : [];
+      return [{ ...item, task, done }];
     }),
 );
 const pending = computed(() => arrangements.value.filter((item) => !item.done));
@@ -258,16 +256,14 @@ const unplannedToday = computed(() => {
     unplannedTasksOnDate(store.state, date.value).map((task) => task.id),
   );
   return store.state.tasks.filter(
-    (task) =>
-      task.status !== "abandoned" &&
-      (ids.has(task.id) || deferredIds.value.has(task.id)),
+    (task) => ids.has(task.id) || deferredIds.value.has(task.id),
   );
 });
 const recentTasks = computed(() =>
-  unplannedToday.value.filter((task) => task.status !== "done"),
+  unplannedToday.value.filter((task) => !isTaskDone(task)),
 );
 const completedRecentTasks = computed(() =>
-  unplannedToday.value.filter((task) => task.status === "done"),
+  unplannedToday.value.filter((task) => isTaskDone(task)),
 );
 const recentTaskIds = computed(
   () => new Set(recentTasks.value.map((task) => task.id)),
@@ -328,6 +324,23 @@ async function transferTask(taskId: string, target: "pending" | "recent") {
     // The workspace displays the failure and reloads the latest data.
   } finally {
     transferring.value = false;
+  }
+}
+async function setProgress(taskId: string, stage: ProgressStage, due?: string) {
+  const source = view.value;
+  try {
+    await store.dispatch({
+      type: "setTaskProgress",
+      taskId,
+      progress: { stage, date: due },
+    });
+    await nextTick();
+    if (view.value !== source || document.activeElement !== document.body)
+      return;
+    if (source === "today") await focusStageControl(taskId);
+    else completionFilterControl.value?.focus();
+  } catch {
+    // The workspace displays the failure and reloads the latest data.
   }
 }
 async function focusStageControl(taskId: string) {
@@ -524,9 +537,7 @@ const historicalUnfinished = computed(
         !item.done &&
         !item.recurrence &&
         store.state.tasks.some(
-          (task) =>
-            task.id === item.taskId &&
-            !["done", "abandoned"].includes(task.status),
+          (task) => task.id === item.taskId && !isTaskDone(task),
         ),
     ).length,
 );
@@ -535,7 +546,12 @@ async function openEditor(task: Task, trigger = document.activeElement) {
   editor.value = JSON.parse(JSON.stringify(task));
   await nextTick();
   detailPage.value?.scrollTo(0, 0);
-  detailPage.value?.querySelector("h1")?.focus({ preventScroll: true });
+  const focusTarget = tasksById.value.has(task.id)
+    ? "h1"
+    : ".title-property input";
+  detailPage.value
+    ?.querySelector<HTMLElement>(focusTarget)
+    ?.focus({ preventScroll: true });
 }
 function edit(task: Task) {
   if (tasksById.value.has(task.id)) contextTaskId.value = task.id;
@@ -927,6 +943,7 @@ async function energy(event: Event) {
                 @move-group="moveGroups"
                 @focus-task="selectFocus"
                 @focus-stage="focusStageControl"
+                @change-progress="setProgress"
                 @moved="moved"
               />
               <p v-else class="today-finished" role="status">
@@ -955,6 +972,7 @@ async function energy(event: Event) {
                   @move-group="moveGroups"
                   @focus-task="selectFocus"
                   @focus-stage="focusStageControl"
+                  @change-progress="setProgress"
                   @moved="moved"
                 />
               </section>
@@ -982,6 +1000,8 @@ async function energy(event: Event) {
                 :key="task.id"
                 :task="task"
                 :progress="readProgress(task)"
+                :date="date"
+                @change-progress="setProgress"
                 :recurring="Boolean(store.recurrences.get(task.id))"
                 @complete="setTaskDone(task.id, true, $event)"
                 @edit="edit"
@@ -1014,6 +1034,7 @@ async function energy(event: Event) {
               @delete-task="requestTaskDelete"
               @history="showHistory"
               @focus-stage="focusStageControl"
+              @change-progress="setProgress"
             />
             <ul
               v-if="completedRecentTasks.length"
@@ -1024,6 +1045,8 @@ async function energy(event: Event) {
                 :key="task.id"
                 :task="task"
                 :progress="readProgress(task)"
+                :date="date"
+                @change-progress="setProgress"
                 done
                 @complete="setTaskDone(task.id, false, $event)"
                 @edit="edit"
@@ -1086,7 +1109,7 @@ async function energy(event: Event) {
               ref="completionFilterControl"
               aria-label="按完成状态筛选"
             >
-              <option value="all">全部状态</option>
+              <option value="all">全部任务</option>
               <option value="done">已完成</option>
               <option value="incomplete">未完成</option>
             </select>
@@ -1170,7 +1193,7 @@ async function energy(event: Event) {
                 :aria-pressed="selecting ? isSelected(task.id) : undefined"
                 :aria-description="
                   depth && task.parentId
-                    ? `所属任务 · ${tasksById.get(task.parentId)?.title}`
+                    ? `父任务 · ${tasksById.get(task.parentId)?.title}`
                     : undefined
                 "
                 @click="selecting ? toggleSelection(task.id) : edit(task)"
@@ -1192,8 +1215,7 @@ async function energy(event: Event) {
                     v-else-if="
                       doneToday ||
                       doneThisRound ||
-                      (task.status === 'done' &&
-                        !store.recurrences.get(task.id))
+                      (isTaskDone(task) && !store.recurrences.get(task.id))
                     "
                     :size="17"
                   />
@@ -1233,8 +1255,7 @@ async function energy(event: Event) {
                         Boolean(
                           task.expectedDate &&
                           task.expectedDate < date &&
-                          task.status !== 'done' &&
-                          task.status !== 'abandoned' &&
+                          !isTaskDone(task) &&
                           !arrangedTodayIds.has(task.id),
                         )
                       "
@@ -1242,10 +1263,7 @@ async function energy(event: Event) {
                     <small v-if="recurrence && !depth">{{
                       recurrenceLabel(recurrence.rule)
                     }}</small>
-                    <small v-if="task.status === 'done' && !recurrence">{{
-                      statusLabels.done
-                    }}</small>
-                    <template v-else-if="recurrence">
+                    <template v-if="recurrence">
                       <small v-if="doneToday">今日已完成</small>
                       <small v-else-if="doneThisRound">
                         本轮已完成
@@ -1288,18 +1306,11 @@ async function energy(event: Event) {
                         }}</time>
                       </small>
                     </template>
-                    <small v-else-if="task.status === 'abandoned'"
-                      >主动放弃</small
-                    >
-                    <small v-else-if="arrangedTodayIds.has(task.id)"
-                      >今日</small
-                    >
                     <small
                       v-else-if="
-                        task.status !== 'todo' ||
-                        (!task.startDate && !task.expectedDate)
+                        !isTaskDone(task) && arrangedTodayIds.has(task.id)
                       "
-                      >{{ statusLabels[task.status] }}</small
+                      >今日</small
                     >
                     <small
                       v-if="
@@ -1307,10 +1318,9 @@ async function energy(event: Event) {
                       "
                       :title="tasksById.get(task.parentId)?.title"
                     >
-                      所属任务 · {{ tasksById.get(task.parentId)?.title }}
+                      父任务 · {{ tasksById.get(task.parentId)?.title }}
                     </small>
                   </span>
-                  <TaskProgressBar v-if="!task.parentId" :progress="progress" />
                 </span>
               </button>
               <div v-if="!selecting" class="task-list-actions">
@@ -1323,9 +1333,7 @@ async function energy(event: Event) {
                   <DropdownMenuItem
                     v-if="
                       schedulableTodayIds.has(task.id) ||
-                      (deferredIds.has(task.id) &&
-                        task.status !== 'done' &&
-                        task.status !== 'abandoned')
+                      (deferredIds.has(task.id) && !isTaskDone(task))
                     "
                     :disabled="transferring"
                     @select="transferTask(task.id, 'pending')"
@@ -1339,6 +1347,15 @@ async function energy(event: Event) {
                   >
                 </TaskMenu>
               </div>
+              <TaskProgress
+                v-if="!selecting && !task.parentId && progress.visible"
+                :task="task"
+                :progress="progress"
+                :date="date"
+                @choose="
+                  setProgress(task.id, $event, progress.roundDate ?? undefined)
+                "
+              />
             </div>
           </div>
           <p v-if="!visibleTasks.length" class="empty-state">
@@ -1517,13 +1534,7 @@ async function energy(event: Event) {
           <ArrowLeft :size="22" aria-hidden="true" />
         </button>
         <h1 tabindex="-1">
-          {{
-            tasksById.has(editor.id)
-              ? "任务详情"
-              : editor.parentId
-                ? "添加子任务"
-                : "记下一件事"
-          }}
+          {{ tasksById.has(editor.id) ? "任务详情" : "记下一件事" }}
         </h1>
       </header>
       <TaskEditor

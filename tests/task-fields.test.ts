@@ -158,7 +158,7 @@ test("移动今日任务组时保持各组内部的安排顺序", () => {
     date,
   );
   assert.throws(() => applyCommand(childDone, command, date), /安排已变化/);
-  assert.equal(childDone.tasks[1].status, "done");
+  assert.equal(childDone.tasks[1].progressStage, 4);
 });
 
 test("两组交错时只交换相邻组，第三组不被越过", () => {
@@ -247,15 +247,20 @@ test("A22 所有任务可安排未来子任务，保留原日程、预计日期�
     recurrence: { type: "weekly" as const, weekdays: [3] },
   };
   let state = emptyState();
+  const done = { ...newTask(), title: "已完成的任务" };
   for (const entry of [
     parent,
     task,
     repeating,
     { ...newTask(repeating.id), title: "选一篇文章" },
-    { ...newTask(), title: "已完成的任务", status: "done" as const },
-    { ...newTask(), title: "已放弃的任务", status: "abandoned" as const },
+    done,
   ])
     state = applyCommand(state, { type: "saveTask", task: entry }, date);
+  state = applyCommand(
+    state,
+    { type: "setTaskDone", taskId: done.id, done: true },
+    date,
+  );
   state = applyCommand(
     state,
     { type: "schedule", taskId: parent.id, date, scope: parent.title },
@@ -320,11 +325,6 @@ test("仍有当天移除记录的子任务不会从今日或所有任务入口�
     { type: "skipOccurrence", taskId: task.id, date },
     date,
   );
-  state = applyCommand(
-    state,
-    { type: "saveTask", task: { ...state.tasks[1], parentId: null } },
-    date,
-  );
   assert.deepEqual(unscheduledTasksDue(state, date), []);
   assert.deepEqual(schedulableTodayTasks(state, date), []);
   const next = applyCommand(
@@ -362,8 +362,8 @@ test("A21 整体完成覆盖各层一次性子任务及后来新增的子任务"
   } as const;
   const completed = applyCommand(state, complete, date);
   assert.deepEqual(
-    completed.tasks.map((task) => task.status),
-    ["done", "done", "done", "todo"],
+    completed.tasks.map((task) => task.progressStage),
+    [4, 4, 4, 0],
   );
   assert.deepEqual(completed.arrangements, state.arrangements);
   assert.deepEqual(unscheduledTasksDue(completed, date), []);
@@ -379,20 +379,8 @@ test("A21 整体完成覆盖各层一次性子任务及后来新增的子任务"
     date,
   );
   assert.equal(
-    withLateChild.tasks.find(({ id }) => id === lateChild.id)?.status,
-    "done",
-  );
-  const savedLateChild = withLateChild.tasks.find(
-    ({ id }) => id === lateChild.id,
-  )!;
-  assert.throws(
-    () =>
-      applyCommand(
-        withLateChild,
-        { type: "saveTask", task: { ...savedLateChild, status: "todo" } },
-        date,
-      ),
-    /先恢复已完成的上级/,
+    withLateChild.tasks.find(({ id }) => id === lateChild.id)?.progressStage,
+    4,
   );
   assert.throws(
     () =>
@@ -405,38 +393,64 @@ test("A21 整体完成覆盖各层一次性子任务及后来新增的子任务"
   );
   const restored = applyCommand(completed, { ...complete, done: false }, date);
   assert.deepEqual(
-    restored.tasks.map((task) => task.status),
-    ["todo", "todo", "todo", "todo"],
+    restored.tasks.map((task) => task.progressStage),
+    [0, 0, 0, 0],
   );
   assert.deepEqual(restored.arrangements, state.arrangements);
 });
 
-test("独立任务转为子任务时清除预计日期，之后不能单独设置", () => {
+test("主任务和子任务一起保存，子任务沿用预计日期，任一子任务无效时全部回滚", () => {
   const date = "2026-11-23";
-  const parent = { ...newTask(), title: "旅行计划" };
-  const root = {
+  const task = {
     ...newTask(),
-    title: "核对证件",
+    title: "旅行计划",
     startDate: date,
     expectedDate: date,
   };
-  const state = [parent, root].reduce(
-    (current, task) => applyCommand(current, { type: "saveTask", task }, date),
-    emptyState(),
+  const initial = emptyState();
+  const children = [
+    { title: "核对证件", description: "" },
+    { title: "订票", description: "" },
+  ];
+  assert.throws(() =>
+    applyCommand(
+      initial,
+      {
+        type: "saveTask",
+        task,
+        children: [...children, { title: " ", description: "" }],
+      },
+      date,
+    ),
   );
-  const nested = applyCommand(
-    state,
-    { type: "saveTask", task: { ...state.tasks[1], parentId: parent.id } },
+  assert.deepEqual(initial.tasks, []);
+  const next = applyCommand(
+    initial,
+    { type: "saveTask", task, children },
     date,
   );
-  const child = nested.tasks[1];
-  assert.equal(child.startDate, "");
-  assert.equal(child.expectedDate, "");
+  assert.equal(next.tasks[0].parentId, null);
+  assert.deepEqual(
+    next.tasks
+      .slice(1)
+      .map(({ parentId, startDate, expectedDate }) => [
+        parentId,
+        startDate,
+        expectedDate,
+      ]),
+    [
+      [task.id, "", ""],
+      [task.id, "", ""],
+    ],
+  );
   assert.throws(
     () =>
       applyCommand(
-        nested,
-        { type: "saveTask", task: { ...child, expectedDate: date } },
+        next,
+        {
+          type: "saveTask",
+          task: { ...next.tasks[1], expectedDate: date },
+        },
         date,
       ),
     /请在顶层任务设置预计起止日期/,
@@ -472,7 +486,7 @@ test("普通任务继承未来重复后，移除与新规则冲突的今日安�
     date,
   );
   assert.deepEqual(state.arrangements, []);
-  assert.equal(state.tasks[1].status, "done");
+  assert.equal(state.tasks[1].progressStage, 0);
   const next = applyCommand(
     state,
     { type: "energy", value: "状态平稳" },
@@ -505,7 +519,6 @@ test("普通任务与子任务共用最小字段，名称以外可以留空", ()
       "description",
       "startDate",
       "expectedDate",
-      "status",
       "importance",
       "parentId",
       "progressEnabled",
@@ -634,7 +647,7 @@ test("安排、取消与整体完成不改预计起止日期", () => {
   });
   assert.equal(state.tasks[0].startDate, "2026-11-17");
   assert.equal(state.tasks[0].expectedDate, "2026-11-20");
-  assert.equal(state.tasks[0].status, "done");
+  assert.equal(state.tasks[0].progressStage, 4);
 });
 
 test("非法日期与完成早于开始被拒绝，允许同日及单独填写", () => {

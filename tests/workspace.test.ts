@@ -66,21 +66,27 @@ test("修改任务保留 ID，旧版本表单被拒绝", () => {
   );
 });
 
-test("子任务完成不自动完成父任务，关联循环和缺失目标被拒绝", () => {
+test("子任务完成不自动完成父任务，拒绝改动父子关系和缺失目标", () => {
   let state = taskState();
   const parent = state.tasks[0];
   state = applyCommand(state, {
     type: "saveTask",
-    task: { ...newTask(parent.id), title: "子任务", status: "done" },
+    task: { ...newTask(parent.id), title: "子任务" },
   });
-  assert.equal(state.tasks[0].status, "todo");
+  state = applyCommand(state, {
+    type: "setTaskDone",
+    taskId: state.tasks[1].id,
+    done: true,
+  });
+  assert.equal(state.tasks[0].progressStage, 0);
+  assert.equal(state.tasks[1].progressStage, 4);
   assert.throws(
     () =>
       applyCommand(state, {
         type: "saveTask",
         task: { ...state.tasks[0], parentId: state.tasks[1].id },
       }),
-    /循环/,
+    /父子关系不能更改/,
   );
   assert.throws(
     () =>
@@ -214,24 +220,24 @@ test("按日安排与移动只影响对应日期，同日更新保持唯一", ()
   assert.equal(state.tasks[0].startDate, "");
 });
 
-for (const status of ["done", "abandoned"] as const)
-  test(`${status} 任务需要恢复后安排`, () => {
-    let state = taskState();
-    state = applyCommand(state, {
-      type: "saveTask",
-      task: { ...state.tasks[0], status },
-    });
-    assert.throws(
-      () =>
-        applyCommand(state, {
-          type: "schedule",
-          taskId: state.tasks[0].id,
-          date: "2026-11-16",
-          scope: "阶段",
-        }),
-      /恢复/,
-    );
+test("已完成任务需要恢复后安排", () => {
+  let state = taskState();
+  state = applyCommand(state, {
+    type: "setTaskDone",
+    taskId: state.tasks[0].id,
+    done: true,
   });
+  assert.throws(
+    () =>
+      applyCommand(state, {
+        type: "schedule",
+        taskId: state.tasks[0].id,
+        date: "2026-11-16",
+        scope: "阶段",
+      }),
+    /恢复/,
+  );
+});
 
 for (const date of ["2026-02-30", "2026-13-01", "2026-00-01"])
   test(`拒绝不存在的安排日期 ${date}`, () => {
@@ -400,7 +406,7 @@ test("拒绝非当前版本的数据库，原始工作区不被改写", () => {
   raw.exec("CREATE TABLE workspace (id INTEGER PRIMARY KEY, payload TEXT)");
   const payload = JSON.stringify({ tasks: [{ title: "已有任务" }] });
   raw.prepare("INSERT INTO workspace VALUES (1, ?)").run(payload);
-  for (const version of [0, 13, 15]) {
+  for (const version of [0, 14, 16]) {
     raw.exec(`PRAGMA user_version=${version}`);
     assert.throws(
       () => new WorkspaceDatabase(filename),
@@ -429,7 +435,7 @@ test("开发模式重建过期工作区，后续打开保留同版本数据", (t
   const filename = path.join(directory, "workspace.db");
   const raw = new DatabaseSync(filename);
   raw.exec("CREATE TABLE workspace (id INTEGER PRIMARY KEY, payload TEXT)");
-  raw.exec("PRAGMA user_version=13");
+  raw.exec("PRAGMA user_version=14");
   raw.prepare("INSERT INTO workspace VALUES (1, ?)").run('{"old":true}');
   raw.close();
 

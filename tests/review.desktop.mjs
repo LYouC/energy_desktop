@@ -31,7 +31,7 @@ try {
       description: `留下可以检查的阶段产出，用户明确提供的背景，下一步先打开${title}的材料`,
       startDate: "",
       expectedDate: "",
-      status: "todo",
+
       importance: null,
       progressEnabled: false,
       progressWeight: null,

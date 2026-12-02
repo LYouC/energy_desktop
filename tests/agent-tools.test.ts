@@ -44,11 +44,10 @@ test("近期候选包含日期与计划命中，排除今天两区、结束、�
     task("ends", { expectedDate: through, parentId: "starts" }),
     task("future-plan"),
     task("day-eight", { expectedDate: "2027-01-06" }),
-    task("completed-plan", { status: "done" }),
+    task("completed-plan", { progressStage: 4 }),
     task("already-planned", { expectedDate: through }),
     task("due-today", { expectedDate: today }),
-    task("complete", { expectedDate: through, status: "done" }),
-    task("abandoned", { expectedDate: through, status: "abandoned" }),
+    task("complete", { expectedDate: through, progressStage: 4 }),
     task("template", { recurrence: { type: "daily" } }),
     task("inherits", { expectedDate: through, parentId: "template" }),
     task("skipped", { expectedDate: through }),
@@ -417,9 +416,10 @@ test("读取任务详情后，今日安排建议仍须命中候选", async () =>
   assert.deepEqual(turn.actions, []);
 });
 
-test("SDK 可完成应做日期为今天的一轮，回执有累计次数与下一轮日期", async () => {
+test("SDK 可完成一次性任务和当天轮次，回执分别包含档位和轮次结果", async () => {
   const state = emptyState();
   let calls = 0;
+  let receipt = "";
   const model = new MockLanguageModelV4({
     doStream: async (options) => {
       calls++;
@@ -445,17 +445,26 @@ test("SDK 可完成应做日期为今天的一轮，回执有累计次数与下�
                   date: "2026-11-24",
                   done: true,
                 },
+                {
+                  type: "createTask",
+                  mode: "direct",
+                  ref: "materials",
+                  title: "整理资料",
+                  patch: {},
+                },
+                {
+                  type: "setTaskDone",
+                  mode: "direct",
+                  taskId: "materials",
+                  done: true,
+                },
               ],
             },
           },
         ]);
-      const receipt = JSON.stringify(
+      receipt = JSON.stringify(
         options.prompt.filter(({ role }) => role === "tool"),
       );
-      assert.match(receipt, /"completionCount":1/);
-      assert.match(receipt, /"target":"2026-12-01"/);
-      assert.doesNotMatch(receipt, /"status":"todo"/);
-      assert.match(receipt, /"weekdays":\[2\]/);
       return response([], "已记录今天这轮完成。");
     },
   });
@@ -463,15 +472,21 @@ test("SDK 可完成应做日期为今天的一轮，回执有累计次数与下�
     state,
     sessionId: state.activeSessionId,
     focusedId: null,
-    userText: "设置每周二拉伸，并勾完今天这轮",
+    userText:
+      "设置每周二拉伸，并勾完今天这轮。另记一个整理资料的任务，也已做完",
     connection,
     model,
     date: "2026-11-24",
     signal: AbortSignal.timeout(10000),
     emit: () => {},
   });
+  assert.match(receipt, /"completionCount":1/);
+  assert.match(receipt, /"target":"2026-12-01"/);
+  assert.doesNotMatch(receipt, /"progressStage":0/);
+  assert.match(receipt, /"weekdays":\[2\]/);
+  assert.match(receipt, /"title":"整理资料","progressStage":4/);
   assert.equal(calls, 2);
-  assert.equal(result.turn.actions.length, 2);
+  assert.equal(result.turn.actions.length, 4);
 });
 
 test("SDK 仅在删除回执中说明已删模板，后续规划和读取不发送旧实例", async (context) => {

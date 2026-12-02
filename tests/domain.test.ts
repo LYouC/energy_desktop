@@ -117,14 +117,14 @@ test("能量更新与任务完成各自独立", () => {
     taskId: state.tasks[0].id,
     done: true,
   });
-  assert.equal(state.tasks[0].status, "done");
+  assert.equal(state.tasks[0].progressStage, 4);
   assert.deepEqual(state.arrangements, arrangements);
   assert.equal(
     buildContext(state, state.activeSessionId).energy.value,
     "需要恢复",
   );
 });
-test("拒绝循环父子关系", () => {
+test("拒绝更改既有任务的父子关系", () => {
   const state = fixture();
   assert.throws(
     () =>
@@ -132,7 +132,7 @@ test("拒绝循环父子关系", () => {
         type: "saveTask",
         task: { ...state.tasks[0], parentId: state.tasks[0].id },
       }),
-    /循环/,
+    /父子关系不能更改/,
   );
 });
 test("SQLite 事务、版本冲突与恢复", () => {
@@ -222,11 +222,15 @@ test("取消安排只生效一次，不存在的安排被拒绝", () => {
 });
 test("最近结果按更新时间降序保留十条", () => {
   let state = emptyState();
-  for (let index = 0; index < 12; index++)
+  for (let index = 0; index < 12; index++) {
+    const task = { ...newTask(), title: `任务${index}` };
+    state = applyCommand(state, { type: "saveTask", task });
     state = applyCommand(state, {
-      type: "saveTask",
-      task: { ...newTask(), title: `任务${index}`, status: "done" },
+      type: "setTaskDone",
+      taskId: task.id,
+      done: true,
     });
+  }
   state.tasks.forEach((task, index) => {
     task.updatedAt = `2026-01-${String(index + 1).padStart(2, "0")}T00:00:00.000Z`;
   });

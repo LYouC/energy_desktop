@@ -48,26 +48,15 @@ test("Agent 子任务沿用父规则，已完成轮次新增子任务直接完�
       done: true,
     },
   ]);
-  const addChild = {
-    type: "createTask",
-    mode: direct,
-    title: "喝水",
-    patch: { parentId },
-  } as const;
-  assert.throws(
-    () =>
-      turn(done, [
-        { ...addChild, recurrence: { type: "weekly", weekdays: [1] } },
-      ]),
-    /子任务沿用父任务/,
-  );
   const added = turn(done, [
-    addChild,
     {
       type: "split",
       mode: direct,
       taskId: parentId,
-      children: [{ title: "运动", description: "" }],
+      children: [
+        { title: "喝水", description: "" },
+        { title: "运动", description: "" },
+      ],
     },
   ]);
   const child = added.tasks[1];
@@ -282,7 +271,7 @@ test("现有普通任务首次设重复复用同日安排，改规则排除今�
   assert.deepEqual(weekly.repeatCompletions, [
     { taskId, date: today, completedOn: today },
   ]);
-  assert.equal(weekly.tasks[0].status, "todo");
+  assert.equal(weekly.tasks[0].progressStage, 0);
   assert.deepEqual(
     turn(weekly, [], "2026-11-25").arrangements.map((item) => item.date),
     ["2026-11-25"],
@@ -473,50 +462,6 @@ test("停止并恢复当天安排后，旧的子任务确认卡不能作用于�
   );
 });
 
-test("同一重复规则下移动祖先仍会使后代的当天方案过期", () => {
-  const original = withDailyTask();
-  const root = original.tasks[0];
-  const section = { ...newTask(root.id), title: "检查动作" };
-  const other = { ...newTask(root.id), title: "热身" };
-  const child = { ...newTask(section.id), title: "伸展肩颈" };
-  let state = original;
-  for (const task of [section, other, child])
-    state = applyCommand(state, { type: "saveTask", task }, today);
-  const proposed = turn(state, [
-    suggest({
-      type: "setOccurrenceDone",
-      taskId: child.id,
-      date: today,
-      done: true,
-    }),
-  ]);
-  const card = proposed.proposals.at(-1)!;
-  const moved = applyCommand(
-    proposed,
-    {
-      type: "saveTask",
-      task: {
-        ...proposed.tasks.find(({ id }) => id === section.id)!,
-        parentId: other.id,
-      },
-    },
-    today,
-  );
-  assert.throws(
-    () =>
-      turn(moved, [
-        {
-          type: "resolve",
-          mode: direct,
-          proposalId: card.id,
-          cardIds: [card.cards[0].id],
-          accept: true,
-        },
-      ]),
-    /任务已变化/,
-  );
-});
-
 test("父任务删除后，原子任务的完成建议无法再执行", () => {
   const original = withDailyTask();
   const taskId = original.tasks[0].id;
@@ -624,13 +569,13 @@ test("方案转为重复模板后，旧预计日期变更无法写入", () => {
     () =>
       turn(repeating, [
         {
-          type: "adjustTask",
+          type: "setTaskDone",
           taskId: task.id,
           mode: direct,
-          patch: { status: "waiting" },
+          done: true,
         },
       ]),
-    /重复任务按轮次记录完成/,
+    /请选择对应的重复任务操作/,
   );
   const startingLater = {
     type: "adjustTask",

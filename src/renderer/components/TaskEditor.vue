@@ -1,7 +1,20 @@
 <script setup lang="ts">
-import { ref, computed } from "vue";
+import { ref, computed, nextTick } from "vue";
+import {
+  ArrowRight,
+  CalendarDays,
+  ChevronRight,
+  Flag,
+  Milestone,
+  PencilLine,
+  Plus,
+  Repeat2,
+  Scale,
+  AlignLeft,
+  X,
+} from "lucide-vue-next";
 import Button from "./ui/button/Button.vue";
-import TaskProgressBar from "./TaskProgressBar.vue";
+import TaskProgress from "./TaskProgress.vue";
 import TaskImportanceBadge from "./TaskImportanceBadge.vue";
 import { useWorkspace } from "@/stores/workspace";
 import {
@@ -16,12 +29,9 @@ import {
   taskProgressReader,
 } from "../../domain/progress";
 import {
-  newTask,
-  statusLabels,
+  isTaskDone,
   importanceLabels,
   recurrenceRuleSchema,
-  progressStages,
-  taskSubtreeIds,
   type ProgressStage,
   type RecurrenceRule,
   type Task,
@@ -50,14 +60,6 @@ const weightPlaceholder = computed(() => {
     return "平均分配";
   }
 });
-function changeParent() {
-  error.value = "";
-  selectedProgress.value = undefined;
-  weightInput.value =
-    draft.value.parentId === props.task.parentId
-      ? (props.task.progressWeight?.toString() ?? "")
-      : "";
-}
 const rule = props.task.recurrence;
 const savedRecurrence = computed(() => store.recurrences.get(props.task.id));
 const stopped = computed(
@@ -65,11 +67,6 @@ const stopped = computed(
 );
 const parentRecurrence = computed(() =>
   store.recurrences.get(draft.value.parentId ?? ""),
-);
-const parentCompleted = computed(() =>
-  store.state.tasks.some(
-    (task) => task.id === draft.value.parentId && task.status === "done",
-  ),
 );
 const repeatType = ref<RecurrenceRule["type"] | "none">(rule?.type ?? "none");
 const repeatDays = ref(rule?.type === "weekly" ? [...rule.weekdays] : []);
@@ -101,13 +98,11 @@ const ruleChanged = computed(() => {
     return rule.start !== next.start || rule.end !== next.end;
   return false;
 });
-const inactive = computed(
-  () => draft.value.status === "done" || draft.value.status === "abandoned",
-);
 const ruleError = computed(() => {
   const next = recurrence.value;
   if (!next) return "";
-  if (inactive.value) return "请先恢复任务状态，再设置重复。";
+  if (savedTask.value && isTaskDone(savedTask.value))
+    return "请先撤销完成，再设置重复。";
   if (next.type === "weekly" && !next.weekdays.length)
     return "请选择至少一个星期。";
   if (next.type === "range") {
@@ -123,7 +118,7 @@ const ruleError = computed(() => {
 const repeatPreview = computed(() => {
   if (draft.value.parentId)
     return parentRecurrence.value
-      ? `随所属任务重复 · ${recurrenceLabel(parentRecurrence.value.rule)}`
+      ? `随父任务重复 · ${recurrenceLabel(parentRecurrence.value.rule)}`
       : "";
   if (ruleError.value) return ruleError.value;
   if (stopped.value) return "已停止重复";
@@ -171,94 +166,108 @@ const readProgress = computed(() =>
 const progress = computed(() =>
   readProgress.value(savedTask.value ?? draft.value),
 );
-const showProgress = computed(
-  () =>
-    progress.value.automatic ||
-    Boolean(draft.value.parentId) ||
-    draft.value.progressEnabled,
+const childDrafts = ref<{ id: string; title: string }[]>([]);
+const childInputs = new Map<string, HTMLInputElement>();
+const childrenToSave = computed(() =>
+  childDrafts.value.flatMap(({ title }) =>
+    title.trim() ? [{ title: title.trim(), description: "" }] : [],
+  ),
 );
 const canToggleProgress = computed(
-  () => !draft.value.parentId && !progress.value.automatic,
+  () =>
+    !draft.value.parentId &&
+    !progress.value.automatic &&
+    !childrenToSave.value.length,
 );
-const sameProgressScope = computed(
+const showProgress = computed(
   () =>
     !ruleChanged.value &&
-    (draft.value.parentId === props.task.parentId ||
-      (!existing.value && !effectiveRule.value)),
+    (progress.value.automatic ||
+      (!childrenToSave.value.length &&
+        (Boolean(draft.value.parentId) || draft.value.progressEnabled))),
 );
-const canChooseStage = computed(
-  () =>
-    sameProgressScope.value &&
-    !parentCompleted.value &&
-    (effectiveRule.value
-      ? progress.value.canChange
-      : draft.value.status !== "abandoned"),
-);
-const displayedStage = computed(() => {
-  if (
-    selectedProgress.value &&
-    selectedProgress.value.date === (progress.value.roundDate ?? undefined)
-  )
-    return selectedProgress.value.stage;
-  if (!effectiveRule.value && draft.value.status !== savedTask.value?.status)
-    return draft.value.status === "done"
-      ? 4
-      : progress.value.done
-        ? 0
-        : progress.value.stage;
-  return progress.value.stage;
-});
 const displayedProgress = computed(() => ({
   ...progress.value,
   visible: showProgress.value,
-  ...(progress.value.automatic
-    ? {}
-    : { stage: displayedStage.value, percent: displayedStage.value * 25 }),
+  canChange:
+    progress.value.canChange && (!effectiveRule.value || existing.value),
+  stage: selectedProgress.value?.stage ?? progress.value.stage,
 }));
-function chooseStage(event: Event) {
+function chooseStage(stage: ProgressStage) {
   selectedProgress.value = {
-    stage: Number((event.target as HTMLSelectElement).value) as ProgressStage,
+    stage,
     date: progress.value.roundDate ?? undefined,
   };
 }
-function changeTaskStatus(event: Event) {
-  const status = (event.target as HTMLSelectElement).value;
-  if (
-    status === "done" ||
-    status === "abandoned" ||
-    selectedProgress.value?.stage === 4
-  )
-    selectedProgress.value = undefined;
+function addChild() {
+  if (busy.value) return;
+  const empty = childDrafts.value.find(({ title }) => !title.trim());
+  if (empty) {
+    childInputs.get(empty.id)?.focus();
+    return;
+  }
+  const id = crypto.randomUUID();
+  childDrafts.value.push({ id, title: "" });
+  void nextTick(() => childInputs.get(id)?.focus());
 }
+function handleChildEnter(event: KeyboardEvent) {
+  if (event.isComposing) return;
+  event.preventDefault();
+  addChild();
+}
+function setChildInput(id: string, element: unknown) {
+  if (element instanceof HTMLInputElement) childInputs.set(id, element);
+  else childInputs.delete(id);
+}
+function removeChild(id: string) {
+  const index = childDrafts.value.findIndex((child) => child.id === id);
+  childDrafts.value.splice(index, 1);
+  const next = childDrafts.value[index];
+  void nextTick(() => {
+    if (next) childInputs.get(next.id)?.focus();
+    else addChildButton.value?.focus();
+  });
+}
+const addChildButton = ref<HTMLButtonElement>();
 const children = computed(() =>
   store.state.tasks
     .filter((task) => task.parentId === props.task.id)
-    .map((task) => {
-      const progress = readProgress.value(task);
-      return {
-        task,
-        label: taskStatusLabel(
-          task,
-          Boolean(store.recurrences.get(task.id)),
-          progress.done,
-          store.state.arrangements.some(
-            (item) => item.taskId === task.id && item.date === props.date,
-          ),
+    .map((task) => ({
+      task,
+      label: taskStatusLabel(
+        Boolean(store.recurrences.get(task.id)),
+        readProgress.value(task).done,
+        store.state.arrangements.some(
+          (item) => item.taskId === task.id && item.date === props.date,
         ),
-      };
-    }),
+      ),
+    })),
 );
 const repeatDescendants = computed(() =>
   affectedRecurringTasks(store.state.tasks, [props.task.id]).filter(
     (task) => task.id !== props.task.id,
   ),
 );
-const parentOptions = computed(() => {
-  const descendants = taskSubtreeIds(store.state.tasks, [draft.value.id]);
-  return store.state.tasks.filter((task) => !descendants.has(task.id));
-});
-async function save(addChild = false) {
+function showError(cause: unknown) {
+  error.value =
+    cause instanceof Error
+      ? cause.message.replace(
+          /^Error invoking remote method '[^']+': Error: /,
+          "",
+        )
+      : String(cause);
+}
+async function save() {
   if (busy.value) return;
+  if (
+    !effectiveRule.value &&
+    draft.value.startDate &&
+    draft.value.expectedDate &&
+    draft.value.startDate > draft.value.expectedDate
+  ) {
+    error.value = "结束日期不能早于开始日期。";
+    return;
+  }
   if (ruleError.value) {
     error.value = ruleError.value;
     return;
@@ -275,28 +284,26 @@ async function save(addChild = false) {
       type: "saveTask",
       task: {
         ...draft.value,
-        ...(draft.value.parentId ? { startDate: "", expectedDate: "" } : {}),
         progressWeight: weight ? Number(weight) : null,
         recurrence: recurrence.value,
       },
+      children: childrenToSave.value,
       ...(selectedProgress.value &&
       showProgress.value &&
-      !progress.value.automatic &&
-      sameProgressScope.value
+      !progress.value.automatic
         ? { progress: selectedProgress.value }
         : {}),
     });
-    if (addChild) emit("edit", newTask(draft.value.id));
-    else emit("close");
+    emit("close");
   } catch (cause) {
-    error.value = String(cause);
+    showError(cause);
   } finally {
     busy.value = false;
   }
 }
-async function toggleRoundDone() {
+async function toggleDone() {
   const { roundDate, done, canChange } = progress.value;
-  if (busy.value || !roundDate || !canChange) return;
+  if (busy.value || !canChange || (effectiveRule.value && !roundDate)) return;
   if (savedTask.value?.version !== draft.value.version) {
     error.value = "任务已更新，请重新打开详情。";
     return;
@@ -304,16 +311,20 @@ async function toggleRoundDone() {
   busy.value = true;
   error.value = "";
   try {
-    await store.dispatch({
-      type: "setOccurrenceDone",
-      taskId: draft.value.id,
-      date: roundDate,
-      done: !done,
-    });
+    await store.dispatch(
+      roundDate
+        ? {
+            type: "setOccurrenceDone",
+            taskId: draft.value.id,
+            date: roundDate,
+            done: !done,
+          }
+        : { type: "setTaskDone", taskId: draft.value.id, done: !done },
+    );
     draft.value.version = savedTask.value!.version;
     selectedProgress.value = undefined;
   } catch (cause) {
-    error.value = String(cause);
+    showError(cause);
   } finally {
     busy.value = false;
   }
@@ -326,7 +337,7 @@ async function remove() {
     await store.dispatch({ type: "deleteTask", id: props.task.id });
     emit("close");
   } catch (cause) {
-    error.value = String(cause);
+    showError(cause);
   } finally {
     busy.value = false;
   }
@@ -342,7 +353,7 @@ async function toggleRecurrence() {
     });
     emit("close");
   } catch (cause) {
-    error.value = String(cause);
+    showError(cause);
   } finally {
     busy.value = false;
   }
@@ -350,31 +361,69 @@ async function toggleRecurrence() {
 </script>
 <template>
   <section class="detail-form">
-    <form class="task-form" @submit.prevent="save()">
-      <label
-        >任务名称<input
-          v-model="draft.title"
-          required
-          maxlength="200"
-          placeholder="想推进什么？"
-      /></label>
-      <div class="form-grid">
-        <label v-if="!effectiveRule || (recurrence && inactive)">
-          任务状态<select v-if="parentCompleted" value="done" disabled>
-            <option value="done">{{ statusLabels.done }}</option></select
-          ><select v-else v-model="draft.status" @change="changeTaskStatus">
-            <option
-              v-for="(label, value) in statusLabels"
-              :key="value"
-              :value="value"
-            >
-              {{ label }}
-            </option>
-          </select>
+    <form class="task-form" @submit.prevent="save">
+      <div class="task-properties">
+        <label class="task-property title-property" title="任务名称">
+          <PencilLine :size="17" aria-hidden="true" />
+          <input
+            v-model="draft.title"
+            aria-label="任务名称"
+            required
+            maxlength="200"
+            placeholder="想推进什么？"
+          />
         </label>
-        <label>
-          重要性<select v-model="draft.importance">
-            <option :value="null">未设置</option>
+        <section class="editor-children" aria-label="子任务">
+          <button
+            v-for="child in children"
+            :key="child.task.id"
+            type="button"
+            class="editor-child child-row"
+            @click="emit('edit', child.task)"
+          >
+            <span class="child-row-title" :title="child.task.title">{{
+              child.task.title
+            }}</span>
+            <TaskImportanceBadge :importance="child.task.importance" />
+            <small v-if="child.label">{{ child.label }}</small>
+            <ChevronRight :size="15" aria-hidden="true" />
+          </button>
+          <div
+            v-for="(child, index) in childDrafts"
+            :key="child.id"
+            class="editor-child task-property child-draft"
+          >
+            <input
+              :ref="(element) => setChildInput(child.id, element)"
+              v-model="child.title"
+              :aria-label="`子任务 ${index + 1} 名称`"
+              maxlength="200"
+              placeholder="子任务名称"
+              @keydown.enter="handleChildEnter"
+            />
+            <button
+              type="button"
+              class="icon-button"
+              :aria-label="`移除第 ${index + 1} 条子任务草稿`"
+              @click="removeChild(child.id)"
+            >
+              <X :size="16" aria-hidden="true" />
+            </button>
+          </div>
+          <button
+            ref="addChildButton"
+            type="button"
+            class="editor-child add-child"
+            :disabled="busy"
+            @click="addChild"
+          >
+            <Plus :size="17" aria-hidden="true" />添加子任务
+          </button>
+        </section>
+        <label class="task-property" title="重要性">
+          <Flag :size="17" aria-hidden="true" />
+          <select v-model="draft.importance" aria-label="重要性">
+            <option :value="null">重要性未设置</option>
             <option
               v-for="(label, value) in importanceLabels"
               :key="value"
@@ -384,129 +433,178 @@ async function toggleRecurrence() {
             </option>
           </select>
         </label>
-      </div>
-      <div v-if="!draft.parentId && !effectiveRule" class="form-grid">
-        <label
-          >预计开始日期<input v-model="draft.startDate" type="date"
-        /></label>
-        <label
-          >预计完成日期<input v-model="draft.expectedDate" type="date"
-        /></label>
-      </div>
-      <label v-if="!draft.parentId">
-        重复<select v-model="repeatType">
-          <option v-if="!rule" value="none">不重复</option>
-          <option value="daily">每天</option>
-          <option value="weekly">每周自选星期</option>
-          <option value="range">指定起止日期</option>
-        </select>
-      </label>
-      <fieldset v-if="recurrence?.type === 'weekly'" class="repeat-days">
-        <legend>每周哪几天</legend>
-        <label v-for="[day, name] in weekdays" :key="day">
-          <input v-model="repeatDays" type="checkbox" :value="day" />
-          {{ name }}
-        </label>
-      </fieldset>
-      <div v-else-if="recurrence?.type === 'range'" class="form-grid">
-        <label
-          >重复开始日期<input
-            v-model="repeatStart"
-            type="date"
-            :min="!rule ? date : undefined"
-        /></label>
-        <label
-          >重复结束日期<input
-            v-model="repeatEnd"
-            type="date"
-            :min="repeatStart"
-        /></label>
-      </div>
-      <p v-if="repeatPreview" aria-live="polite" class="muted">
-        {{ repeatPreview }}
-      </p>
-      <label
-        >说明<textarea
-          v-model="draft.description"
-          rows="4"
-          placeholder="需要时补充目标、要求、背景或当前进展"
-        />
-      </label>
-      <div :class="{ 'form-grid': draft.parentId || canToggleProgress }">
-        <label>
-          所属任务
-          <select v-model="draft.parentId" @change="changeParent">
-            <option :value="null">独立任务</option>
-            <option
-              v-for="task in parentOptions"
-              :key="task.id"
-              :value="task.id"
+        <div v-if="!draft.parentId && !effectiveRule" class="task-property">
+          <CalendarDays :size="17" aria-hidden="true" />
+          <div class="task-date-inputs">
+            <label
+              class="task-date-input"
+              :class="{ 'date-empty': !draft.startDate }"
+              title="开始日期"
             >
-              {{ task.title }}
-            </option>
+              <input
+                v-model="draft.startDate"
+                type="date"
+                aria-label="开始日期"
+                @input="error = ''"
+              />
+              <span v-if="!draft.startDate" aria-hidden="true">开始</span>
+            </label>
+            <ArrowRight :size="13" aria-hidden="true" />
+            <label
+              class="task-date-input"
+              :class="{ 'date-empty': !draft.expectedDate }"
+              title="结束日期"
+            >
+              <input
+                v-model="draft.expectedDate"
+                type="date"
+                aria-label="结束日期"
+                @input="error = ''"
+              />
+              <span v-if="!draft.expectedDate" aria-hidden="true">结束</span>
+            </label>
+          </div>
+        </div>
+        <label v-if="!draft.parentId" class="task-property" title="重复">
+          <Repeat2 :size="17" aria-hidden="true" />
+          <select
+            v-model="repeatType"
+            aria-label="重复"
+            @change="selectedProgress = undefined"
+          >
+            <option v-if="!rule" value="none">不重复</option>
+            <option value="daily">每天</option>
+            <option value="weekly">每周自选星期</option>
+            <option value="range">指定起止日期</option>
           </select>
         </label>
-        <label v-if="draft.parentId">
-          进度权重
+        <div v-else-if="repeatPreview" class="task-property">
+          <Repeat2 :size="17" aria-hidden="true" />
+          <span class="muted">{{ repeatPreview }}</span>
+        </div>
+        <fieldset v-if="recurrence?.type === 'weekly'" class="repeat-days">
+          <legend class="sr-only">每周哪几天</legend>
+          <label v-for="[day, name] in weekdays" :key="day">
+            <input
+              v-model="repeatDays"
+              type="checkbox"
+              :value="day"
+              @change="selectedProgress = undefined"
+            />
+            <span aria-hidden="true">{{ name.slice(1) }}</span>
+            <span class="sr-only">{{ name }}</span>
+          </label>
+        </fieldset>
+        <div v-else-if="recurrence?.type === 'range'" class="task-property">
+          <CalendarDays :size="17" aria-hidden="true" />
+          <div class="task-date-inputs">
+            <label class="task-date-input" title="重复开始日期">
+              <input
+                v-model="repeatStart"
+                type="date"
+                aria-label="重复开始日期"
+                :min="!rule ? date : undefined"
+                @change="selectedProgress = undefined"
+              />
+            </label>
+            <ArrowRight :size="13" aria-hidden="true" />
+            <label
+              class="task-date-input"
+              :class="{ 'date-empty': !repeatEnd }"
+              title="重复结束日期"
+            >
+              <input
+                v-model="repeatEnd"
+                type="date"
+                aria-label="重复结束日期"
+                :min="repeatStart"
+                @change="selectedProgress = undefined"
+              />
+              <span v-if="!repeatEnd" aria-hidden="true">重复结束</span>
+            </label>
+          </div>
+        </div>
+        <p
+          v-if="!draft.parentId && repeatPreview"
+          aria-live="polite"
+          class="property-note"
+        >
+          {{ repeatPreview }}
+        </p>
+        <label class="task-property description-property" title="说明">
+          <AlignLeft :size="17" aria-hidden="true" />
+          <textarea
+            v-model="draft.description"
+            rows="1"
+            aria-label="说明"
+            placeholder="补充说明…"
+          />
+        </label>
+        <label v-if="draft.parentId" class="task-property" title="进度权重">
+          <Scale :size="17" aria-hidden="true" />
           <input
             v-model="weightInput"
             inputmode="decimal"
+            aria-label="进度权重"
             :placeholder="weightPlaceholder"
             @input="error = ''"
           />
         </label>
-        <label v-else-if="canToggleProgress" class="progress-toggle">
-          <input
-            v-model="draft.progressEnabled"
-            type="checkbox"
-            @change="selectedProgress = undefined"
-          />
-          启用进度条
+        <label
+          v-else-if="canToggleProgress"
+          class="task-property progress-preference"
+          title="显示进度"
+        >
+          <Milestone :size="17" aria-hidden="true" />
+          <span class="progress-preference-content">
+            <span>显示进度</span>
+            <input
+              v-model="draft.progressEnabled"
+              role="switch"
+              type="checkbox"
+              aria-label="显示进度"
+              @change="selectedProgress = undefined"
+            />
+          </span>
         </label>
-      </div>
-      <section
-        v-if="savedRecurrence || (showProgress && sameProgressScope)"
-        class="form-section"
-      >
-        <p v-if="savedRecurrence && progress.roundDate" class="muted">
+        <TaskProgress
+          v-if="showProgress"
+          :task="draft"
+          :progress="displayedProgress"
+          :date="date"
+          staged
+          @choose="chooseStage"
+        />
+        <p
+          v-if="savedRecurrence && progress.roundDate && !ruleChanged"
+          class="property-note"
+        >
           应做日期
           <time :datetime="progress.roundDate">{{ progress.roundDate }}</time>
         </p>
-        <template v-if="showProgress && sameProgressScope">
-          <TaskProgressBar :progress="displayedProgress" />
-          <label v-if="!progress.automatic && canChooseStage">
-            进度档位
-            <select :value="displayedStage" @change="chooseStage">
-              <option
-                v-for="(label, stage) in progressStages"
-                :key="label"
-                :value="stage"
-              >
-                {{ label }}
-              </option>
-            </select>
-          </label>
-        </template>
-        <Button
-          v-if="savedRecurrence && sameProgressScope && progress.canChange"
-          type="button"
-          variant="outline"
-          :disabled="busy"
-          @click="toggleRoundDone"
-          >{{ progress.done ? "撤销本轮完成" : "完成本轮" }}</Button
-        >
-        <p
+        <button
           v-if="
-            progress.automatic && (progress.done || draft.status === 'done')
+            existing &&
+            !ruleChanged &&
+            progress.canChange &&
+            (!showProgress || progress.automatic)
           "
-          class="muted"
+          class="task-completion-action"
+          type="button"
+          :disabled="busy"
+          @click="toggleDone"
         >
-          完成会同时完成各层子任务。撤销完成会将各层子任务的进度归零。
-        </p>
-      </section>
-      <p v-if="draft.status === 'done' && !effectiveRule" class="notice">
-        请确认这件事已经完成。子任务完成，不会自动完成父任务。
-      </p>
+          {{
+            progress.done
+              ? effectiveRule
+                ? "撤销本轮完成"
+                : "撤销完成"
+              : effectiveRule
+                ? "完成本轮"
+                : "完成任务"
+          }}
+        </button>
+      </div>
       <p v-if="error" role="alert" class="error">{{ error }}</p>
       <div class="form-actions repeat-form-actions">
         <Button
@@ -515,16 +613,18 @@ async function toggleRecurrence() {
           variant="ghost"
           :disabled="busy"
           @click="deleting = !deleting"
-          >{{ savedRecurrence ? "删除重复任务" : "删除任务" }}</Button
         >
+          {{ savedRecurrence ? "删除重复任务" : "删除任务" }}
+        </Button>
         <Button
-          v-if="existing && rule && !draft.parentId"
+          v-if="existing && rule"
           type="button"
           variant="ghost"
           :disabled="busy"
           @click="toggleRecurrence"
-          >{{ stopped ? "恢复重复" : "停止重复" }}</Button
         >
+          {{ stopped ? "恢复重复" : "停止重复" }}
+        </Button>
         <Button type="submit" :disabled="busy">保存任务</Button>
       </div>
       <div v-if="deleting" class="notice">
@@ -546,30 +646,6 @@ async function toggleRecurrence() {
           >{{ savedRecurrence ? "确认删除重复任务" : "确认删除" }}</Button
         >
       </div>
-
-      <section v-if="existing" class="form-section">
-        <h3>子任务</h3>
-        <button
-          v-for="child in children"
-          :key="child.task.id"
-          type="button"
-          class="child-row"
-          @click="emit('edit', child.task)"
-        >
-          <span class="child-row-title" :title="child.task.title">{{
-            child.task.title
-          }}</span>
-          <TaskImportanceBadge :importance="child.task.importance" />
-          <small>{{ child.label }}</small>
-        </button>
-        <Button
-          type="button"
-          variant="outline"
-          :disabled="busy || !draft.title.trim()"
-          @click="save(true)"
-          >添加子任务</Button
-        >
-      </section>
     </form>
   </section>
 </template>

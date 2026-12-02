@@ -1,5 +1,4 @@
 import {
-  statusLabels,
   taskSubtreeIds,
   type RecurrenceRule,
   type Task,
@@ -34,7 +33,6 @@ export function affectedRecurringTasks(tasks: Task[], ids: string[]) {
 }
 
 export function taskStatusLabel(
-  task: Task,
   repeats: boolean,
   done: boolean,
   arrangedToday = false,
@@ -43,5 +41,5 @@ export function taskStatusLabel(
     if (arrangedToday) return done ? "今日已完成" : "今日待推进";
     return done ? "本轮已完成" : "今天未安排";
   }
-  return arrangedToday && !done ? "今日待推进" : statusLabels[task.status];
+  return done ? "已完成" : arrangedToday ? "今日待推进" : "";
 }

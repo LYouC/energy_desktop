@@ -73,7 +73,7 @@ try {
           startDate: start === null ? "" : shiftedDate(start),
           expectedDate: end === null ? "" : shiftedDate(end),
           description: "",
-          status: "todo",
+
           importance: importance[id] ?? null,
           progressEnabled: false,
           progressWeight: null,

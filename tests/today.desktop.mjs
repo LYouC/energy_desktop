@@ -26,7 +26,7 @@ try {
         id: "last-due",
         title,
         description: "",
-        status: "todo",
+
         parentId: null,
         startDate: "",
         expectedDate: now.toLocaleDateString("sv-SE"),
@@ -62,12 +62,12 @@ try {
       page.evaluate(async () => {
         const state = await window.desktop.load();
         return {
-          status: state.tasks.find(({ id }) => id === "last-due")?.status,
+          stage: state.tasks.find(({ id }) => id === "last-due")?.progressStage,
           arrangements: state.arrangements.length,
         };
       }),
     )
-    .toEqual({ status: "done", arrangements: 0 });
+    .toEqual({ stage: 4, arrangements: 0 });
   const completed = page.locator(".today-completed");
   const completedSummary = completed.locator(":scope > summary");
   const completedCount = completedSummary.locator(".completed-count");
@@ -105,7 +105,7 @@ try {
           id,
           title,
           description: id === "blog" ? "先写清楚这篇文章想回答的问题。" : "",
-          status: "doing",
+
           parentId: null,
           startDate: "",
           expectedDate: id === "archived" ? date : "",
@@ -155,7 +155,9 @@ try {
     /focused/,
   );
   await expect(focus).toContainText("写博客");
-  await expect(focus.getByRole("progressbar")).toHaveCount(1);
+  await expect(
+    focus.getByRole("button", { name: /查看子任务进度/ }),
+  ).toBeVisible();
   await expect(focus.locator(".task-progress")).toHaveCSS(
     "margin-bottom",
     "0px",
@@ -260,8 +262,8 @@ try {
     "预计完成提醒",
   ])
     await expect(
-      page.locator(".task-list-row").filter({ hasText: title }),
-    ).toContainText("整体完成");
+      page.getByRole("checkbox", { name: `${title}的整体完成状态` }),
+    ).toBeChecked();
   await page.getByRole("button", { name: "今日任务", exact: true }).click();
   await expect(completedCount).toHaveText("7 项");
   await completedSummary.click();
@@ -272,24 +274,23 @@ try {
   await blog.getByRole("button", { name: "恢复任务", exact: true }).click();
   await expect(focus).toContainText("写博客");
   await expect(
-    focus.getByRole("list", { name: "写博客的子任务" }),
-  ).toContainText("今日待推进");
-  await expect(
-    focus.getByRole("list", { name: "写博客的子任务" }),
-  ).not.toContainText("整体完成");
+    focus.getByRole("button", { name: "完成子任务：已安排的子任务" }),
+  ).toHaveAttribute("aria-pressed", "false");
   await expect(completedSummary).toBeVisible();
   if (!(await completed.getByText("洗衣服", { exact: true }).isVisible()))
     await completedSummary.click();
   const laundry = completed.locator("article").filter({ hasText: "洗衣服" });
-  await expect(laundry).toContainText("整体完成");
+  await expect(
+    laundry.getByRole("button", { name: "恢复任务" }),
+  ).toHaveAttribute("aria-pressed", "true");
   await laundry.getByRole("button", { name: "恢复任务" }).click();
   await expect(focus).toContainText("洗衣服");
   await expect(page.locator(".today-finished")).toHaveCount(0);
   await page.getByRole("button", { name: /所有任务/ }).click();
   await page.getByLabel("按完成状态筛选").selectOption("done");
   await expect(
-    page.locator(".task-list-row").filter({ hasText: "已完成的归档任务" }),
-  ).toContainText("整体完成");
+    page.getByRole("checkbox", { name: "已完成的归档任务的整体完成状态" }),
+  ).toBeChecked();
   await page.getByRole("button", { name: "今日任务", exact: true }).click();
   const parentCard = page.locator("article.task-card").filter({
     has: page.getByRole("button", { name: "写博客", exact: true }),

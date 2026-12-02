@@ -12,7 +12,7 @@
 
 ## 开发期工作区格式
 
-当前格式为 v14，包含四档重要性与 `deferredToday` 当天暂移记录。子任务权重以小数或表示平均分配的 `null` 保存。普通任务保存手动档位，重复进度按轮次保存。SQLite 在同一事务内创建工作区、写入初始状态和设置 `user_version`，加载时校验当前 schema，并发检查使用 `revision`。
+当前格式为 v15。一次性任务用 `progressStage` 保存档位与完成结果。子任务权重以小数或表示平均分配的 `null` 保存。重复进度按轮次保存。SQLite 在同一事务内创建工作区、写入初始状态和设置 `user_version`，加载时校验当前 schema，并发检查使用 `revision`。
 
 `npm run dev` 启用 `resetOnFormatMismatch`。版本不匹配时，同一事务清空并重建工作区表以及版本标记。版本一致时正常打开。模型配置单独存放。
 

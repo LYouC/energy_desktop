@@ -120,7 +120,7 @@ try {
         description: "",
         startDate: "",
         expectedDate: now.toLocaleDateString("sv-SE"),
-        status: "todo",
+
         parentId: null,
         importance: null,
         progressEnabled: false,
@@ -201,10 +201,12 @@ try {
     .getByRole("button", { name: "完成任务", exact: true })
     .click();
   const completed = await load();
-  expect(completed.tasks.find(({ title }) => title === "写提纲").status).toBe(
-    "done",
+  expect(
+    completed.tasks.find(({ title }) => title === "写提纲").progressStage,
+  ).toBe(4);
+  expect(completed.tasks.find(({ id }) => id === "report").progressStage).toBe(
+    0,
   );
-  expect(completed.tasks.find(({ id }) => id === "report").status).toBe("todo");
 
   await page.getByRole("button", { name: "打开 Agent 对话" }).click();
   await composer.fill("第二轮消息");

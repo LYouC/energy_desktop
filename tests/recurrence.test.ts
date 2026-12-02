@@ -275,66 +275,7 @@ test("本轮完成后新增子任务直接完成，下轮恢复待做", () => {
   );
 });
 
-test("顶层任务归入父任务后随新父项排期，并保留此前的完成记录", () => {
-  const repeat = repeatingTask({ type: "daily" });
-  repeat.complete(monday);
-  const parent = {
-    ...newTask(),
-    title: "每周计划",
-    recurrence: { type: "weekly", weekdays: [1, 3] },
-  } satisfies ReturnType<typeof newTask>;
-  repeat.apply({
-    type: "saveTask",
-    task: parent,
-  });
-  const child = repeat.state.tasks.find(({ id }) => id === repeat.task.id)!;
-  repeat.apply({
-    type: "saveTask",
-    task: { ...child, parentId: parent.id, recurrence: undefined },
-  });
-  assert.deepEqual(
-    repeat.state.repeatSchedules.map(({ taskId }) => taskId),
-    [parent.id],
-  );
-  assert.equal(
-    repeat.state.arrangements.find(({ taskId }) => taskId === child.id)?.done,
-    false,
-  );
-  assert.deepEqual(
-    repeat.state.repeatCompletions.map(({ taskId }) => taskId),
-    [child.id],
-  );
-  repeat.at(tuesday);
-  assert.deepEqual(repeat.state.arrangements, []);
-});
-
-test("离开重复父任务后，父任务的整组跳过记录不再约束原子任务", () => {
-  const repeat = repeatingTask({ type: "daily" });
-  const child = { ...newTask(repeat.task.id), title: "读书" };
-  repeat.apply({ type: "saveTask", task: child });
-  repeat.apply({
-    type: "skipOccurrence",
-    taskId: repeat.task.id,
-    date: monday,
-  });
-  repeat.apply({
-    type: "saveTask",
-    task: { ...repeat.state.tasks[1], parentId: null },
-  });
-  assert.deepEqual(
-    repeat.state.skippedOccurrences.map(
-      ({ arrangement }) => arrangement.taskId,
-    ),
-    [repeat.task.id],
-  );
-  repeat.apply({ type: "scheduleToday", taskId: child.id, date: monday });
-  assert.deepEqual(
-    repeat.state.arrangements.map(({ taskId }) => taskId),
-    [child.id],
-  );
-});
-
-test("移动子任务后今日安排同步名称与归属", () => {
+test("重命名子任务后今日安排同步名称并保留父子关系", () => {
   const first = {
     ...newTask(),
     title: "旧父任务",
@@ -353,7 +294,7 @@ test("移动子任务后今日安排同步名称与归属", () => {
     state,
     {
       type: "saveTask",
-      task: { ...state.tasks[2], parentId: second.id, title: "新名称" },
+      task: { ...state.tasks[2], title: "新名称" },
     },
     monday,
   );
@@ -361,7 +302,7 @@ test("移动子任务后今日安排同步名称与归属", () => {
   assert.equal(renamed.scope, "新名称");
   assert.equal(
     state.tasks.find(({ id }) => id === child.id)?.parentId,
-    second.id,
+    first.id,
   );
   assert.deepEqual(renamed.recurrence, { version: 1 });
   state = applyCommand(
@@ -371,7 +312,7 @@ test("移动子任务后今日安排同步名称与归属", () => {
   );
   assert.equal(
     state.arrangements.find((item) => item.taskId === child.id)?.done,
-    false,
+    true,
   );
   const tomorrow = "2026-11-24";
   synchronizeRecurrence(state, tomorrow);
@@ -419,7 +360,7 @@ test("新建每日重复任务时，今天一轮排在已有安排后并独立�
     monday,
   );
   assert.equal(state.arrangements[1].done, true);
-  assert.equal(state.tasks[1].status, "todo");
+  assert.equal(state.tasks[1].progressStage, 0);
   assert.equal(state.tasks[1].version, 1);
 });
 
@@ -702,12 +643,7 @@ test("删除重复父任务会清理整组安排及轮次记录", () => {
     [other.id],
   );
   assert.throws(
-    () =>
-      applyCommand(
-        state,
-        { type: "saveTask", task: { ...stale, parentId: null } },
-        today,
-      ),
+    () => applyCommand(state, { type: "saveTask", task: stale }, today),
     /任务已被删除/,
   );
   assert.deepEqual(

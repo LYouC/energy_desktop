@@ -230,10 +230,7 @@ export function synchronizeRecurrence(state: State, date: string): boolean {
   }
 
   const currentSkips = state.skippedOccurrences.filter(
-    ({ arrangement, groupRootId }) =>
-      arrangement.date === date &&
-      (!groupRootId ||
-        recurrences.get(arrangement.taskId)?.sourceId === groupRootId),
+    ({ arrangement }) => arrangement.date === date,
   );
   if (currentSkips.length !== state.skippedOccurrences.length) {
     state.skippedOccurrences = currentSkips;

@@ -8,7 +8,7 @@ import {
   Repeat2,
 } from "lucide-vue-next";
 import { DropdownMenuItem } from "reka-ui";
-import TaskProgressBar from "./TaskProgressBar.vue";
+import TaskProgress from "./TaskProgress.vue";
 import TaskDates from "./TaskDates.vue";
 import TaskImportanceBadge from "./TaskImportanceBadge.vue";
 import TaskMenu from "./TaskMenu.vue";
@@ -16,7 +16,11 @@ import { useWorkspace } from "@/stores/workspace";
 import { taskStatusLabel } from "../lib/recurrence";
 import { taskGroups, taskGroupRows } from "../lib/taskGroups";
 import { taskAncestorIds } from "../../domain/recurrence";
-import { statusLabels, type Task, type Arrangement } from "../../domain/model";
+import {
+  type ProgressStage,
+  type Task,
+  type Arrangement,
+} from "../../domain/model";
 import type { taskProgressReader } from "../../domain/progress";
 const props = defineProps<{
   task?: Task;
@@ -43,6 +47,7 @@ const emit = defineEmits<{
   moved: [taskId: string, targetTaskId: string];
   moveGroup: [taskId: string, targetTaskId: string];
   focusStage: [taskId: string];
+  changeProgress: [taskId: string, stage: ProgressStage, due?: string];
   select: [id: string];
   skip: [item: Arrangement, focusTaskId?: string];
 }>();
@@ -231,15 +236,6 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
         :title="arrangement.scope"
         >{{ arrangement.scope }}</small
       >
-      <TaskProgressBar
-        v-if="task && !task.parentId"
-        :progress="
-          readProgress(
-            task,
-            arrangement.recurrence ? arrangement.date : undefined,
-          )
-        "
-      />
     </span>
   </button>
   <article
@@ -315,7 +311,7 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
             task &&
             !task.parentId &&
             !arrangement.recurrence &&
-            (task.startDate || task.expectedDate || task.status !== 'todo')
+            (task.startDate || task.expectedDate)
           "
           class="task-meta"
         >
@@ -324,20 +320,7 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
             :end="task.expectedDate"
             :importance="task.importance"
           />
-          <span v-if="task.status !== 'todo'"
-            >{{ arrangement.done && task.status !== "done" ? "整体任务：" : ""
-            }}{{ statusLabels[task.status] }}</span
-          >
         </div>
-        <TaskProgressBar
-          v-if="task && !task.parentId"
-          :progress="
-            readProgress(
-              task,
-              arrangement.recurrence ? arrangement.date : undefined,
-            )
-          "
-        />
       </div>
       <TaskMenu
         v-if="task"
@@ -381,6 +364,25 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
           >移到近期任务</DropdownMenuItem
         >
       </TaskMenu>
+      <TaskProgress
+        v-if="task && !task.parentId"
+        :task="task"
+        :date="arrangement.date"
+        :progress="
+          readProgress(
+            task,
+            arrangement.recurrence ? arrangement.date : undefined,
+          )
+        "
+        @choose="
+          emit(
+            'changeProgress',
+            task.id,
+            $event,
+            arrangement.recurrence ? arrangement.date : undefined,
+          )
+        "
+      />
     </div>
     <p
       v-if="!task?.parentId && showScope"
@@ -470,13 +472,6 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
                 >
               </div>
             </div>
-            <small>{{
-              child.item.done
-                ? arrangementKind(child.item)
-                  ? "今日已完成"
-                  : statusLabels.done
-                : "今日待推进"
-            }}</small>
             <TaskMenu
               v-if="child.item.task"
               :task="child.item.task"
@@ -537,7 +532,6 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
             </div>
             <small>{{
               taskStatusLabel(
-                child.task,
                 Boolean(store.recurrences.get(child.taskId)),
                 readProgress(child.task).done,
               )
