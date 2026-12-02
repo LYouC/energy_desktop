@@ -1,6 +1,7 @@
 body {
   background: var(--rail);
   font-size: 14px;
+  overflow: hidden;
 }
 .window-titlebar {
   background: var(--bg);
@@ -117,14 +118,14 @@ body {
   border: 0;
   margin: 0 0 7px;
 }
-.today-section-heading h2 {
+.today-section-heading :is(h2, .section-title) {
   display: flex;
   align-items: center;
   gap: 10px;
   font-size: 19px;
   font-weight: 700;
 }
-.today-section-heading h2::before {
+.today-section-heading :is(h2, .section-title)::before {
   content: "";
   width: 5px;
   height: 20px;
@@ -134,23 +135,16 @@ body {
 .portrait-shell .today-add {
   padding-inline: 9px;
 }
-.portrait-shell .today-plan {
-  gap: 5px;
-}
-.portrait-shell .task-card {
-  padding: 5px 0;
-}
 .portrait-shell .task-card.focused {
   background: var(--soft);
   border: 1px solid var(--focus-border);
-  padding: 10px 8px;
-  border-radius: 15px;
+  padding: 6px 8px 4px;
 }
 .portrait-shell .task-head {
   gap: 5px;
 }
 .portrait-shell .task-card .task-title-line .task-name {
-  flex: 1;
+  flex: 0 1 auto;
 }
 .portrait-shell .task-name,
 .portrait-shell .task-child-name {
@@ -166,6 +160,12 @@ body {
   font-size: 17px;
   font-weight: 680;
 }
+.portrait-shell :is(.task-head, .unplanned-card) .task-name {
+  min-height: 32px;
+}
+.portrait-shell :is(.task-head, .unplanned-card) > .check {
+  min-height: 34px;
+}
 .portrait-shell .task-meta {
   margin-top: -3px;
 }
@@ -173,12 +173,13 @@ body {
   margin-inline-start: 42px;
 }
 .portrait-shell .task-children {
-  margin: 4px 0 3px 21px;
+  margin: 3px 0 0 21px;
   padding-inline-start: 7px;
   border-color: var(--focus-border);
 }
 .portrait-shell .task-child-row {
   gap: 4px;
+  min-height: 38px;
 }
 .portrait-shell .task-child-row:last-child {
   border-bottom: 0;
@@ -195,29 +196,25 @@ body {
   width: 21px;
   height: 21px;
 }
-.portrait-shell .recent-tasks {
-  margin-block: 22px 10px;
+.portrait-shell .task-list-actions .task-more {
+  width: 32px;
+  min-height: 34px;
 }
-.portrait-shell .recent-tasks li > div,
-.portrait-shell .today-completed-tasks li > div {
-  flex: 1;
-  min-width: 0;
-}
-.recent-task-dates {
-  display: block;
-  margin-top: -3px;
-}
-.portrait-shell .today-completed {
-  margin-top: 12px;
+.portrait-shell :is(.recent-tasks, .today-completed) {
+  margin-top: 15px;
 }
 .portrait-shell .today-completed > summary {
-  display: flex;
-  align-items: center;
+  justify-content: flex-start;
   gap: 8px;
-  min-height: 54px;
-  padding: 4px 6px;
-  font-size: 16px;
+  cursor: pointer;
   list-style: none;
+}
+.completed-count {
+  color: var(--muted);
+  font-size: 12px;
+}
+.today-completed > .task-card + :is(.task-card, .today-card-list) {
+  margin-top: 8px;
 }
 .portrait-shell .today-completed summary svg {
   margin-inline-start: auto;
@@ -234,7 +231,12 @@ body {
 .portrait-shell .task-list-filters {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  gap: 6px;
+  margin-bottom: 9px;
+}
+.portrait-shell .view-all .page-heading {
+  min-height: 66px;
+  margin-bottom: 12px;
 }
 .portrait-shell .task-list-filters .search {
   width: auto;
@@ -258,39 +260,6 @@ body {
 .portrait-shell .task-list-filter {
   min-height: 38px;
   padding-inline: 5px;
-}
-.portrait-shell .task-list-item {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  column-gap: 4px;
-}
-.portrait-shell .task-list-item.is-nested {
-  margin-inline-start: min(var(--task-indent), 32px);
-  padding-inline-start: 4px;
-}
-.portrait-shell .task-list-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  padding: 9px 4px;
-  min-height: 46px;
-}
-.portrait-shell .task-list-item:not(:has(.task-list-check)) .task-list-row {
-  grid-column: 1 / -1;
-}
-.portrait-shell .list-task-name {
-  flex-basis: 68%;
-}
-.portrait-shell .list-task-details {
-  flex-basis: 100%;
-  justify-content: flex-start;
-  text-align: start;
-  max-width: 100%;
-}
-.portrait-shell :is(.schedule-today-action, .repeat-history-action) {
-  grid-column: 2;
-  min-height: 33px;
-  margin-block: -2px 7px;
 }
 .bottom-nav {
   display: grid;
@@ -488,11 +457,6 @@ body {
 .detail-form .progress-toggle input {
   min-width: 16px;
   min-height: 16px;
-}
-.detail-form .child-row {
-  width: 100%;
-  margin-left: 0;
-  padding-block: 9px;
 }
 .detail-form .form-actions > .button[type="submit"] {
   margin-inline-start: auto;

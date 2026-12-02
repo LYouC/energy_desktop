@@ -38,6 +38,14 @@ async function expectInlineTag(row, text = "重复") {
 
 try {
   await launch();
+  const taskMenu = (title) =>
+    page.getByRole("button", { name: `${title}的任务操作`, exact: true });
+  const historyDialog = () => page.getByRole("dialog", { name: "完成记录" });
+  async function openHistory(title, count) {
+    await taskMenu(title).click();
+    await page.getByRole("menuitem", { name: "查看完成记录" }).click();
+    await expect(historyDialog().getByRole("listitem")).toHaveCount(count);
+  }
   const editor = page.locator(".detail-page");
   await page
     .getByRole("button", { name: "记下一件事", exact: true })
@@ -52,7 +60,8 @@ try {
   await expect(editor).toBeHidden();
 
   await page.getByRole("button", { name: /所有任务/ }).click();
-  await page.getByRole("button", { name: "安排到今天：整理纪要" }).click();
+  await taskMenu("整理纪要").click();
+  await page.getByRole("menuitem", { name: "加入待推进" }).click();
   await page.getByRole("button", { name: "添加任务", exact: true }).click();
   await editor.getByLabel("任务名称").fill("练英语");
   await editor
@@ -68,15 +77,10 @@ try {
   await editor.getByRole("button", { name: "保存任务", exact: true }).click();
   await expect(editor).toBeHidden();
   let template = page.locator(".task-list-row").filter({ hasText: "练英语" });
-  let historyEntry = page.getByRole("button", {
-    name: "查看练英语的完成记录",
-    exact: true,
-  });
-  const historyDialog = page.getByRole("dialog", { name: "完成记录" });
-  await expect(historyEntry).toHaveText("完成 0 次");
-  await historyEntry.click();
-  await expect(historyDialog).toContainText("还没有完成记录");
+  await openHistory("练英语", 0);
+  await expect(historyDialog()).toContainText("还没有完成记录");
   await page.keyboard.press("Escape");
+  await expect(taskMenu("练英语")).toBeFocused();
   await page
     .getByRole("combobox", { name: "按任务类型筛选" })
     .selectOption("single");
@@ -138,12 +142,13 @@ try {
   await occurrence.getByRole("button", { name: "完成本次安排" }).click();
   await page.getByRole("button", { name: /所有任务/ }).click();
   await expect(template).toContainText("今日已完成");
-  await expect(historyEntry).toHaveText("完成 1 次");
+  await openHistory("练英语", 1);
+  await page.keyboard.press("Escape");
   await template.click();
   await expect(repeatEditor.getByLabel("说明")).toHaveValue("跟读五分钟");
-  await repeatEditor
-    .getByRole("button", { name: "停止重复", exact: true })
-    .click();
+  await page.getByRole("button", { name: "返回任务列表" }).click();
+  await taskMenu("练英语").click();
+  await page.getByRole("menuitem", { name: "停止重复", exact: true }).click();
   await expect(template).toContainText("已停止");
   await expect(template.locator(".recurrence-stopped-icon")).toBeVisible();
   await expect(
@@ -154,7 +159,6 @@ try {
 
   await launch();
   template = page.locator(".task-list-row").filter({ hasText: "练英语" });
-  historyEntry = page.getByRole("button", { name: "查看练英语的完成记录" });
   repeatEditor = page.locator(".detail-page");
   const restored = page
     .locator("article.task-card")
@@ -166,11 +170,10 @@ try {
     restored.getByRole("button", { name: "恢复本次安排" }),
   ).toHaveCount(0);
   await page.getByRole("button", { name: /所有任务/ }).click();
-  await expect(historyEntry).toHaveText("完成 1 次");
-  await template.click();
-  await repeatEditor
-    .getByRole("button", { name: "恢复重复", exact: true })
-    .click();
+  await openHistory("练英语", 1);
+  await page.keyboard.press("Escape");
+  await taskMenu("练英语").click();
+  await page.getByRole("menuitem", { name: "恢复重复", exact: true }).click();
   await expect(template).toContainText("今日已完成");
   await expect(
     page.getByRole("checkbox", { name: "练英语的本轮完成状态" }),
@@ -338,9 +341,8 @@ try {
   await expect(
     page.getByRole("checkbox", { name: "整理纪要的本轮完成状态" }),
   ).not.toBeChecked();
-  await expect(
-    page.getByRole("button", { name: "查看整理纪要的完成记录" }),
-  ).toHaveText("完成 0 次");
+  await openHistory("整理纪要", 0);
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "今日任务", exact: true }).click();
   const childList = page.getByRole("list", { name: "整理纪要的子任务" });
   const childCheck = childList.getByRole("button", {
@@ -506,8 +508,7 @@ try {
   await expect(secondRemoval).toHaveCount(0);
   await page.getByRole("button", { name: /所有任务/ }).click();
   await expect(skippedParentRow).toContainText("下次");
-  await expect(skippedParentRow).toContainText("完成 0 次");
-  await expect(skippedChildRow).toContainText("随所属任务");
+  await expect(skippedChildRow).not.toContainText("随所属任务");
   for (const colorScheme of ["light", "dark"]) {
     await page.getByRole("button", { name: "设置", exact: true }).click();
     await page.getByLabel("主题").selectOption(colorScheme);
@@ -582,7 +583,9 @@ try {
   await branch
     .getByRole("button", { name: "今天安排的孙任务的安排操作" })
     .press("Enter");
-  await page.getByRole("menuitem", { name: "移出当日", exact: true }).click();
+  await page
+    .getByRole("menuitem", { name: "移到近期任务", exact: true })
+    .click();
   await expect(
     branch.getByRole("button", { name: /完成子任务：/ }),
   ).toHaveCount(0);
@@ -648,7 +651,6 @@ try {
   await expect(cycleCheck).toHaveAttribute("aria-checked", "true");
   await expect(cycleRow).toContainText("下次 2027-01-07");
   await expect(cycleRow).toContainText("今日已完成");
-  await expect(cycleRow).toContainText("完成 1 次");
   await cycleRow.locator(".task-list-row").click();
   const cycleDetailsAfterCompletion = page.locator(".detail-page");
   await cycleDetailsAfterCompletion
@@ -676,7 +678,7 @@ try {
   await showDate("2027-01-07");
   await page.getByRole("button", { name: /所有任务/ }).click();
   await expect(cycleCheck).toHaveAttribute("aria-checked", "false");
-  await expect(lateCycleChild).toContainText("随所属任务");
+  await expect(lateCycleChild).not.toContainText("随所属任务");
 
   await showDate("2027-01-08");
   await expect(cycleCard).toHaveCount(0);
@@ -687,11 +689,8 @@ try {
   await cycleCheck.click();
   await expect(cycleCheck).toHaveAttribute("aria-checked", "true");
   await expect(cycleRow).toContainText("重复已结束");
-  await expect(cycleRow).toContainText("完成 2 次");
-  await cycleRow
-    .getByRole("button", { name: "查看日历轮次的完成记录" })
-    .click();
-  await expect(page.getByRole("dialog", { name: "完成记录" })).toContainText(
+  await openHistory("日历轮次", 2);
+  await expect(historyDialog()).toContainText(
     "2027-01-07 安排 · 2027-01-08 勾选完成",
   );
   await page.keyboard.press("Escape");
@@ -739,7 +738,6 @@ try {
   await expect(practiceRow.locator(".recurrence-stopped-icon")).toBeVisible();
   await expect(practiceRow.locator(".list-dot")).toHaveCount(0);
   await expect(practiceCheck).toHaveCount(0);
-  await expect(practiceRow).toContainText("完成 0 次");
   await practiceRow.locator(".task-list-row").click();
   await cycleDetails
     .getByRole("button", { name: "恢复重复", exact: true })
@@ -800,7 +798,8 @@ try {
   await saveDetail();
   await expect(manualCheck).not.toBeChecked();
   await expect(manual.getByRole("progressbar")).toHaveAttribute("value", "75");
-  await page.getByRole("button", { name: "安排到今天：进度手动验证" }).click();
+  await taskMenu("进度手动验证").click();
+  await page.getByRole("menuitem", { name: "加入待推进" }).click();
 
   await page.getByRole("button", { name: "添加任务", exact: true }).click();
   await progressEditor.getByLabel("任务名称").fill("进度轮次验证");
@@ -890,16 +889,18 @@ try {
   await page.getByRole("button", { name: /^所有任务/ }).click();
   await page.getByRole("textbox", { name: "搜索任务" }).fill("进度子项丙");
   const overdueChild = progressRow("进度子项丙");
-  await expect(overdueChild.getByRole("progressbar")).toHaveAttribute(
-    "value",
-    "75",
-  );
+  await expect(overdueChild.getByRole("progressbar")).toHaveCount(0);
   await expect(
     overdueChild.locator('time[datetime="2027-01-14"]'),
   ).toBeVisible();
   await expect(
     page.getByRole("checkbox", { name: "进度子项丙的本轮完成状态" }),
   ).toHaveCount(0);
+  await overdueChild.click();
+  await expect(progressEditor.getByRole("progressbar")).toHaveAttribute(
+    "value",
+    "75",
+  );
 
   expect(errors).toEqual([]);
   console.log(

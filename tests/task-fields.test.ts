@@ -6,12 +6,118 @@ import path from "node:path";
 import { commandSchema, emptyState, newTask } from "../src/domain/model";
 import {
   applyCommand,
+  deferredTaskIds,
   schedulableTodayTasks,
   unscheduledTasksDue,
 } from "../src/domain/operations";
 import { WorkspaceDatabase } from "../src/persistence/storage";
 import { buildContext } from "../src/agent/context";
 import { agentTurnSchema, applyAgentTurn } from "../src/agent/turn";
+
+test("移到近期及重新入队保留普通任务组的范围和顺序", () => {
+  const date = "2026-11-23";
+  const parent = {
+    ...newTask(),
+    title: "父任务",
+    importance: "optional" as const,
+  };
+  const child = { ...newTask(parent.id), title: "子任务" };
+  const other = { ...newTask(), title: "独立任务" };
+  let state = emptyState();
+  for (const task of [parent, child, other]) {
+    state = applyCommand(state, { type: "saveTask", task }, date);
+    state = applyCommand(
+      state,
+      {
+        type: "schedule",
+        taskId: task.id,
+        date,
+        scope: `范围 · ${task.title}`,
+      },
+      date,
+    );
+  }
+  state = applyCommand(
+    state,
+    { type: "deferToday", taskId: parent.id, date },
+    date,
+  );
+  assert.deepEqual([...deferredTaskIds(state, date)], [parent.id]);
+  assert.deepEqual(
+    state.arrangements.map(({ taskId }) => taskId),
+    [other.id],
+  );
+  assert.equal(
+    state.tasks.find(({ id }) => id === parent.id)?.expectedDate,
+    "",
+  );
+  state = applyCommand(
+    state,
+    { type: "scheduleToday", taskId: parent.id, date },
+    date,
+  );
+  assert.deepEqual(
+    state.arrangements.map(({ scope }) => scope),
+    ["范围 · 独立任务", "范围 · 父任务", "范围 · 子任务"],
+  );
+  assert.equal(
+    state.tasks.find(({ id }) => id === parent.id)?.importance,
+    "optional",
+  );
+  assert.equal(deferredTaskIds(state, date).size, 0);
+});
+
+test("重复任务组从近期恢复到队尾，暂移记录随日期到期", () => {
+  const date = "2026-11-23";
+  const repeat = {
+    ...newTask(),
+    title: "重复父任务",
+    recurrence: { type: "daily" as const },
+  };
+  const child = { ...newTask(repeat.id), title: "重复子任务" };
+  const other = { ...newTask(), title: "独立任务" };
+  let state = emptyState();
+  for (const task of [repeat, child, other])
+    state = applyCommand(state, { type: "saveTask", task }, date);
+  state = applyCommand(
+    state,
+    { type: "scheduleToday", taskId: other.id, date },
+    date,
+  );
+  state = applyCommand(
+    state,
+    { type: "deferToday", taskId: repeat.id, date },
+    date,
+  );
+  assert.deepEqual([...deferredTaskIds(state, date)], [repeat.id]);
+  state = applyCommand(
+    state,
+    { type: "scheduleToday", taskId: repeat.id, date },
+    date,
+  );
+  assert.deepEqual(
+    state.arrangements.map(({ taskId }) => taskId),
+    [other.id, repeat.id, child.id],
+  );
+  assert.deepEqual(state.repeatCompletions, []);
+  state = applyCommand(
+    state,
+    { type: "deferToday", taskId: repeat.id, date },
+    date,
+  );
+  const tomorrow = "2026-11-24";
+  state = applyCommand(
+    state,
+    { type: "scheduleToday", taskId: repeat.id, date },
+    tomorrow,
+  );
+  assert.equal(state.deferredToday.length, 0);
+  assert.ok(
+    state.arrangements.some(
+      (item) => item.taskId === repeat.id && item.date === tomorrow,
+    ),
+  );
+});
 
 test("移动今日任务组时保持各组内部的安排顺序", () => {
   const date = "2026-11-23";

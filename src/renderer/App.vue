@@ -26,6 +26,7 @@ import {
   SquareCheck,
   Repeat2,
 } from "lucide-vue-next";
+import { DropdownMenuItem } from "reka-ui";
 import { useWorkspace } from "./stores/workspace";
 import Button from "./components/ui/button/Button.vue";
 import Modal from "./components/Modal.vue";
@@ -34,6 +35,10 @@ import ManageToggle from "./components/ManageToggle.vue";
 import TaskEditor from "./components/TaskEditor.vue";
 import TaskCard from "./components/TaskCard.vue";
 import TaskProgressBar from "./components/TaskProgressBar.vue";
+import TaskDates from "./components/TaskDates.vue";
+import TaskImportanceBadge from "./components/TaskImportanceBadge.vue";
+import TaskMenu from "./components/TaskMenu.vue";
+import UnplannedTaskCard from "./components/UnplannedTaskCard.vue";
 import { taskProgressReader } from "../domain/progress";
 import ChatPanel from "./components/ChatPanel.vue";
 import AgentLauncher from "./components/AgentLauncher.vue";
@@ -41,6 +46,7 @@ import ModelSettings from "./components/ModelSettings.vue";
 import WindowTitleBar from "./components/WindowTitleBar.vue";
 import { taskGroups, taskGroupRows } from "./lib/taskGroups";
 import { deletionOrder, useTaskSelection } from "./composables/taskSelection";
+import { useTaskDrag } from "./composables/taskDrag";
 import { affectedRecurringTasks, recurrenceLabel } from "./lib/recurrence";
 import {
   repeatCompletionsByTask,
@@ -50,6 +56,7 @@ import {
 import {
   isArrangementDone,
   isArrangementPending,
+  deferredTaskIds,
   schedulableTodayTasks,
   unplannedTasksOnDate,
 } from "../domain/operations";
@@ -73,12 +80,7 @@ const editor = ref<Task | null>(null);
 const detailPage = ref<HTMLElement>();
 let editorTrigger: HTMLElement | undefined;
 const historyId = ref<string | null>(null);
-const historyOpen = computed({
-  get: () => historyId.value !== null,
-  set: (open) => {
-    if (!open) historyId.value = null;
-  },
-});
+const historyOpen = ref(false);
 const settingsError = ref("");
 const settingsSaved = ref(false);
 const savingSettings = ref(false);
@@ -109,6 +111,7 @@ const deleteOpen = ref(false);
 const deleting = ref(false);
 const deleteError = ref("");
 const deleteTargets = ref<Task[]>([]);
+const menuDeletion = ref<{ id: string; parentId: string | null }>();
 const affectedTemplates = computed(() =>
   affectedRecurringTasks(
     store.state.tasks,
@@ -198,33 +201,37 @@ const visibleTasks = computed(() =>
 const readProgress = computed(() =>
   taskProgressReader(store.state, date.value),
 );
-const taskRows = computed(() =>
-  taskGroupRows(
-    taskGroups(visibleTasks.value, (task) => task.id, tasksById.value),
-  ).map((row) => {
-    const task = row.item;
-    const progress = readProgress.value(task);
-    const repeat = repeatStatuses.value.get(task.id);
-    const recurring = Boolean(store.recurrences.get(task.id));
-    const checkbox =
-      recurring && !progress.canChange
-        ? null
-        : {
-            date: progress.roundDate,
-            checked: progress.done,
-            disabled: !progress.canChange,
-          };
-    return {
-      ...row,
-      progress,
-      repeat,
-      doneToday:
-        recurring && progress.done && progress.roundDate === date.value,
-      doneThisRound: recurring && progress.done,
-      checkbox,
-      overdue: Boolean(task.expectedDate && task.expectedDate < date.value),
-    };
-  }),
+const taskListGroups = computed(() =>
+  taskGroups(visibleTasks.value, (task) => task.id, tasksById.value).map(
+    (group) => ({
+      id: group.item.id,
+      rows: taskGroupRows([group]).map((row) => {
+        const task = row.item;
+        const progress = readProgress.value(task);
+        const repeat = repeatStatuses.value.get(task.id);
+        const recurrence = store.recurrences.get(task.id);
+        const checkbox =
+          recurrence && !progress.canChange
+            ? null
+            : {
+                date: progress.roundDate,
+                checked: progress.done,
+                disabled: !progress.canChange,
+              };
+        return {
+          ...row,
+          progress,
+          repeat,
+          recurrence,
+          doneToday: Boolean(
+            recurrence && progress.done && progress.roundDate === date.value,
+          ),
+          doneThisRound: Boolean(recurrence && progress.done),
+          checkbox,
+        };
+      }),
+    }),
+  ),
 );
 const arrangements = computed(() =>
   store.state.arrangements
@@ -239,9 +246,23 @@ const arrangements = computed(() =>
     }),
 );
 const pending = computed(() => arrangements.value.filter((item) => !item.done));
-const unplannedToday = computed(() =>
-  unplannedTasksOnDate(store.state, date.value),
+const pendingIds = computed(
+  () => new Set(pending.value.map((item) => item.taskId)),
 );
+const arrangedTodayIds = computed(
+  () => new Set(arrangements.value.map((item) => item.taskId)),
+);
+const deferredIds = computed(() => deferredTaskIds(store.state, date.value));
+const unplannedToday = computed(() => {
+  const ids = new Set(
+    unplannedTasksOnDate(store.state, date.value).map((task) => task.id),
+  );
+  return store.state.tasks.filter(
+    (task) =>
+      task.status !== "abandoned" &&
+      (ids.has(task.id) || deferredIds.value.has(task.id)),
+  );
+});
 const recentTasks = computed(() =>
   unplannedToday.value.filter((task) => task.status !== "done"),
 );
@@ -255,7 +276,13 @@ const schedulableTodayIds = computed(
   () =>
     new Set(schedulableTodayTasks(store.state, date.value).map(({ id }) => id)),
 );
-const schedulingToday = ref(false);
+const transferring = ref(false);
+const transferNotice = ref("");
+const {
+  dragging,
+  begin: beginTaskDrag,
+  cancel: cancelTaskDrag,
+} = useTaskDrag((id, target) => void transferTask(id, target));
 async function setTaskDone(taskId: string, done: boolean, keyboard: boolean) {
   const source = view.value;
   try {
@@ -272,43 +299,35 @@ async function setTaskDone(taskId: string, done: boolean, keyboard: boolean) {
     // The workspace displays the failure and reloads the latest data.
   }
 }
-async function scheduleToday(taskId: string, event: MouseEvent) {
+async function transferTask(taskId: string, target: "pending" | "recent") {
   const source = view.value;
-  if (schedulingToday.value || selecting.value) return;
-  const trigger = event.currentTarget;
-  const fromToday = source === "today";
-  schedulingToday.value = true;
+  if (transferring.value || selecting.value) return;
+  transferring.value = true;
   try {
     if (date.value !== localDate()) await refreshDate();
     if (date.value !== localDate() || view.value !== source || selecting.value)
       return;
-    const eligible = fromToday
-      ? recentTaskIds.value
-      : schedulableTodayIds.value;
-    if (!eligible.has(taskId)) return;
+    if (
+      target === "recent"
+        ? !pendingIds.value.has(taskId)
+        : source === "today"
+          ? !recentTaskIds.value.has(taskId)
+          : !schedulableTodayIds.value.has(taskId) &&
+            !deferredIds.value.has(taskId)
+    )
+      return;
     await store.dispatch({
-      type: "scheduleToday",
+      type: target === "pending" ? "scheduleToday" : "deferToday",
       taskId,
       date: date.value,
     });
+    transferNotice.value =
+      target === "pending" ? "已加入待推进" : "已移到近期任务";
+    if (source === "today") await focusStageControl(taskId);
   } catch {
     // The workspace displays the failure and reloads the latest data.
   } finally {
-    schedulingToday.value = false;
-    if (event.detail === 0) {
-      await nextTick();
-      if (view.value === source && document.activeElement === document.body) {
-        if (trigger instanceof HTMLElement && trigger.isConnected)
-          trigger.focus();
-        else if (fromToday) await focusStageControl(taskId);
-        else
-          document
-            .querySelector<HTMLElement>(
-              `.task-list-row[data-task-id="${CSS.escape(taskId)}"]`,
-            )
-            ?.focus();
-      }
-    }
+    transferring.value = false;
   }
 }
 async function focusStageControl(taskId: string) {
@@ -482,10 +501,14 @@ const allSelected = computed(
     manageableItems.value.every((item) => isSelected(item.id)),
 );
 watch(view, () => {
+  cancelTaskDrag();
   stopSelection();
   clearRemovalNotice();
 });
-watch(date, clearRemovalNotice);
+watch(date, () => {
+  clearRemovalNotice();
+  cancelTaskDrag();
+});
 watch(manageableItems, (items) => {
   if (selecting.value) retainSelection(items);
 });
@@ -507,9 +530,8 @@ const historicalUnfinished = computed(
         ),
     ).length,
 );
-async function openEditor(task: Task) {
-  if (!editor.value && document.activeElement instanceof HTMLElement)
-    editorTrigger = document.activeElement;
+async function openEditor(task: Task, trigger = document.activeElement) {
+  if (!editor.value && trigger instanceof HTMLElement) editorTrigger = trigger;
   editor.value = JSON.parse(JSON.stringify(task));
   await nextTick();
   detailPage.value?.scrollTo(0, 0);
@@ -518,6 +540,26 @@ async function openEditor(task: Task) {
 function edit(task: Task) {
   if (tasksById.value.has(task.id)) contextTaskId.value = task.id;
   void openEditor(task);
+}
+function taskMenuTrigger(id: string) {
+  return document.querySelector<HTMLElement>(
+    `[data-task-menu-id="${CSS.escape(id)}"]`,
+  );
+}
+function showHistory(id: string) {
+  historyId.value = id;
+  historyOpen.value = true;
+}
+function restoreHistoryFocus(event: Event) {
+  const id = historyId.value;
+  historyId.value = null;
+  if (!id) return;
+  event.preventDefault();
+  taskMenuTrigger(id)?.focus();
+}
+function editFromMenu(task: Task) {
+  contextTaskId.value = task.id;
+  void openEditor(task, taskMenuTrigger(task.id));
 }
 function addTask() {
   void openEditor(newTask());
@@ -589,10 +631,38 @@ function openDelete() {
     selected.map((task) => task.id),
     store.state.tasks,
   );
-  deleteTargets.value = selected.filter((task) => ids.includes(task.id));
-  if (!deleteTargets.value.length) return;
+  showDeleteDialog(selected.filter((task) => ids.includes(task.id)));
+}
+function requestTaskDelete(id: string) {
+  const task = tasksById.value.get(id);
+  if (!task) return;
+  menuDeletion.value = { id, parentId: task.parentId };
+  showDeleteDialog([task]);
+}
+function showDeleteDialog(targets: Task[]) {
+  if (!targets.length) return;
+  deleteTargets.value = targets;
   deleteError.value = "";
   deleteOpen.value = true;
+}
+function restoreDeleteFocus(event: Event) {
+  const task = menuDeletion.value;
+  if (!task) return;
+  event.preventDefault();
+  menuDeletion.value = undefined;
+  const trigger = taskMenuTrigger(task.id);
+  if (trigger?.getClientRects().length) {
+    trigger.focus();
+  } else if (view.value === "all") {
+    const parent = task.parentId
+      ? document.querySelector<HTMLElement>(
+          `.task-list-row[data-task-id="${CSS.escape(task.parentId)}"]`,
+        )
+      : null;
+    (parent ?? completionFilterControl.value)?.focus();
+  } else {
+    void focusStageControl(task.parentId ?? task.id);
+  }
 }
 async function removeTodayItems(items: Arrangement[]) {
   if (changingOccurrences.value) return;
@@ -705,7 +775,14 @@ async function energy(event: Event) {
     <Button v-if="store.error" @click="store.load">重试打开</Button>
   </div>
   <div v-else class="portrait-shell">
-    <main v-show="!editor" class="workspace" :class="`view-${view}`">
+    <main
+      v-show="!editor"
+      class="workspace"
+      :class="`view-${view}`"
+      @pointerdown="
+        view === 'today' && !selecting && !transferring && beginTaskDrag($event)
+      "
+    >
       <div v-if="store.error" role="alert" class="error-banner">
         {{ store.error }}<button @click="store.error = ''">关闭提示</button>
       </div>
@@ -732,191 +809,193 @@ async function energy(event: Event) {
               <ChevronDown :size="13" aria-hidden="true" />
             </label>
           </header>
-          <div class="today-section-heading">
-            <h2>待推进</h2>
-            <div class="page-actions">
-              <ManageToggle
-                v-if="pending.length || selecting"
-                :active="selecting"
-                @toggle="toggleManaging"
-              />
-              <Button
-                v-if="
-                  !selecting &&
-                  (arrangements.length ||
-                    recentTasks.length ||
-                    todayCompletedCount)
-                "
-                variant="ghost"
-                class="today-add"
-                aria-label="添加任务"
-                title="添加任务"
-                @click="addTask"
-                ><Plus :size="20"
-              /></Button>
+          <section
+            data-task-drop="pending"
+            class="task-drop-section"
+            :class="{ 'drop-active': dragging?.target === 'pending' }"
+            aria-labelledby="pending-heading"
+          >
+            <div class="today-section-heading">
+              <h2 id="pending-heading">待推进</h2>
+              <div class="page-actions">
+                <ManageToggle
+                  v-if="pending.length || selecting"
+                  :active="selecting"
+                  @toggle="toggleManaging"
+                />
+                <Button
+                  v-if="
+                    !selecting &&
+                    (arrangements.length ||
+                      recentTasks.length ||
+                      todayCompletedCount)
+                  "
+                  variant="ghost"
+                  class="today-add"
+                  aria-label="添加任务"
+                  title="添加任务"
+                  @click="addTask"
+                  ><Plus :size="20"
+                /></Button>
+              </div>
             </div>
-          </div>
-          <ManageBar
-            v-if="selecting"
-            :count="selectedCount"
-            :total="pending.length"
-            :all-selected="allSelected"
-            @toggle-all="toggleAll"
-          >
-            <template #actions>
-              <Button
-                v-if="pickedRepeat.length"
-                variant="outline"
-                :disabled="changingOccurrences"
-                @click="removeTodayItems(pickedRepeat)"
-                >跳过 {{ pickedRepeat.length }} 项重复安排</Button
+            <ManageBar
+              v-if="selecting"
+              :count="selectedCount"
+              :total="pending.length"
+              :all-selected="allSelected"
+              @toggle-all="toggleAll"
+            >
+              <template #actions>
+                <Button
+                  v-if="pickedRepeat.length"
+                  variant="outline"
+                  :disabled="changingOccurrences"
+                  @click="removeTodayItems(pickedRepeat)"
+                  >跳过 {{ pickedRepeat.length }} 项重复安排</Button
+                >
+                <Button
+                  v-if="pickedOrdinary.length"
+                  variant="destructive"
+                  :disabled="changingOccurrences"
+                  @click="openDelete"
+                  >删除 {{ pickedOrdinary.length }} 项普通任务</Button
+                >
+              </template>
+            </ManageBar>
+            <div v-if="undoableRemovals.length" class="notice recurrence-undo">
+              <span role="status"
+                >已从今天移除 {{ undoableRemovals.length }} 项重复安排</span
               >
               <Button
-                v-if="pickedOrdinary.length"
-                variant="destructive"
+                variant="ghost"
                 :disabled="changingOccurrences"
-                @click="openDelete"
-                >删除 {{ pickedOrdinary.length }} 项普通任务</Button
+                @click="restoreOccurrences"
+                >撤销</Button
               >
-            </template>
-          </ManageBar>
-          <div v-if="undoableRemovals.length" class="notice recurrence-undo">
-            <span role="status"
-              >已从今天移除 {{ undoableRemovals.length }} 项重复安排</span
-            >
-            <Button
-              variant="ghost"
-              :disabled="changingOccurrences"
-              @click="restoreOccurrences"
-              >撤销</Button
-            >
-          </div>
-          <div
-            v-if="
-              !arrangements.length &&
-              !recentTasks.length &&
-              !todayCompletedCount
-            "
-            class="empty-state"
-          >
-            <Sun :size="28" />
-            <h2>给今天一个开始</h2>
-            <p>新建任务后，可以在所有任务里安排到今天。</p>
-            <Button variant="outline" @click="addTask"
-              ><Plus :size="16" />记下一件事</Button
-            >
-          </div>
-          <div v-else-if="selecting" class="today-plan selecting">
-            <TaskCard
-              v-for="item in selectableToday"
-              :key="item.taskId"
-              :task="item.task"
-              :arrangement="item"
-              :read-progress="readProgress"
-              selectable
-              :selected="isSelected(item.taskId)"
-              @select="toggleSelection"
-            />
-          </div>
-          <div v-else-if="arrangements.length" class="today-plan">
-            <TaskCard
-              v-if="focused"
-              :key="focused.item.taskId"
-              :task="focused.item.task"
-              :arrangement="focused.item"
-              :read-progress="readProgress"
-              :subtasks="focused.subtasks"
-              :focused-task-id="focusedTaskId"
-              :recent-task-ids="recentTaskIds"
-              :move-task-id="focused.anchor.taskId"
-              :moving-group="movingGroups"
-              :previous-task-id="
-                moveNeighbors.get(focused.anchor.taskId)?.previous
+            </div>
+            <div
+              v-if="
+                !arrangements.length &&
+                !recentTasks.length &&
+                !todayCompletedCount
               "
-              :next-task-id="moveNeighbors.get(focused.anchor.taskId)?.next"
-              focus
-              @edit="edit"
-              @skip="skipArrangement"
-              @move-group="moveGroups"
-              @focus-task="selectFocus"
-              @focus-stage="focusStageControl"
-              @moved="moved"
-            />
-            <p v-else class="today-finished" role="status">
-              <CircleCheck :size="18" />
-              待推进的任务已完成
-            </p>
-            <section v-if="remaining.length" aria-label="其余待推进">
+              class="empty-state"
+            >
+              <Sun :size="28" />
+              <h2>给今天一个开始</h2>
+              <p>新建任务后，可以通过任务菜单加入待推进。</p>
+              <Button variant="outline" @click="addTask"
+                ><Plus :size="16" />记下一件事</Button
+              >
+            </div>
+            <div v-else-if="selecting" class="today-plan selecting">
               <TaskCard
-                v-for="{ item, subtasks, anchor } in remaining"
+                v-for="item in selectableToday"
                 :key="item.taskId"
                 :task="item.task"
                 :arrangement="item"
                 :read-progress="readProgress"
-                :subtasks="subtasks"
+                selectable
+                :selected="isSelected(item.taskId)"
+                @select="toggleSelection"
+              />
+            </div>
+            <div v-else-if="arrangements.length" class="today-plan">
+              <TaskCard
+                v-if="focused"
+                :key="focused.item.taskId"
+                :task="focused.item.task"
+                :arrangement="focused.item"
+                :read-progress="readProgress"
+                :subtasks="focused.subtasks"
+                :focused-task-id="focusedTaskId"
                 :recent-task-ids="recentTaskIds"
-                :move-task-id="anchor.taskId"
+                :move-task-id="focused.anchor.taskId"
                 :moving-group="movingGroups"
-                :previous-task-id="moveNeighbors.get(anchor.taskId)?.previous"
-                :next-task-id="moveNeighbors.get(anchor.taskId)?.next"
+                :previous-task-id="
+                  moveNeighbors.get(focused.anchor.taskId)?.previous
+                "
+                :next-task-id="moveNeighbors.get(focused.anchor.taskId)?.next"
+                focus
                 @edit="edit"
+                @edit-menu="editFromMenu"
+                @delete-task="requestTaskDelete"
+                @history="showHistory"
+                @defer="transferTask($event, 'recent')"
                 @skip="skipArrangement"
                 @move-group="moveGroups"
                 @focus-task="selectFocus"
                 @focus-stage="focusStageControl"
                 @moved="moved"
               />
-            </section>
-          </div>
-          <p v-else class="muted">还没有排入今天的任务。</p>
+              <p v-else class="today-finished" role="status">
+                <CircleCheck :size="18" />
+                待推进的任务已完成
+              </p>
+              <section v-if="remaining.length" aria-label="其余待推进">
+                <TaskCard
+                  v-for="{ item, subtasks, anchor } in remaining"
+                  :key="item.taskId"
+                  :task="item.task"
+                  :arrangement="item"
+                  :read-progress="readProgress"
+                  :subtasks="subtasks"
+                  :recent-task-ids="recentTaskIds"
+                  :move-task-id="anchor.taskId"
+                  :moving-group="movingGroups"
+                  :previous-task-id="moveNeighbors.get(anchor.taskId)?.previous"
+                  :next-task-id="moveNeighbors.get(anchor.taskId)?.next"
+                  @edit="edit"
+                  @edit-menu="editFromMenu"
+                  @delete-task="requestTaskDelete"
+                  @history="showHistory"
+                  @defer="transferTask($event, 'recent')"
+                  @skip="skipArrangement"
+                  @move-group="moveGroups"
+                  @focus-task="selectFocus"
+                  @focus-stage="focusStageControl"
+                  @moved="moved"
+                />
+              </section>
+            </div>
+            <p v-else class="muted task-section-empty">
+              还没有排入今天的任务。
+            </p>
+          </section>
           <section
-            v-if="recentTasks.length && !selecting"
-            class="recent-tasks"
+            v-if="(recentTasks.length || pending.length) && !selecting"
+            class="recent-tasks task-drop-section"
+            data-task-drop="recent"
+            :class="{ 'drop-active': dragging?.target === 'recent' }"
             aria-labelledby="recent-tasks-heading"
           >
             <div class="today-section-heading">
               <h2 id="recent-tasks-heading">近期任务</h2>
             </div>
-            <ul>
-              <li v-for="task in recentTasks" :key="task.id">
-                <button
-                  class="check"
-                  type="button"
-                  :aria-label="`完成任务：${task.title}`"
-                  :aria-pressed="false"
-                  :data-stage-task-id="task.id"
-                  @click="setTaskDone(task.id, true, $event.detail === 0)"
-                >
-                  <Square :size="17" />
-                </button>
-                <div>
-                  <button class="task-name" type="button" @click="edit(task)">
-                    {{ task.title }}
-                  </button>
-                  <small class="muted recent-task-dates">
-                    {{
-                      task.expectedDate === date
-                        ? "预计今天完成"
-                        : task.startDate === date
-                          ? "预计今天开始"
-                          : `${task.startDate} → ${task.expectedDate}`
-                    }}
-                  </small>
-                  <TaskProgressBar :progress="readProgress(task)" />
-                </div>
-                <Button
-                  variant="ghost"
-                  :disabled="schedulingToday"
-                  :aria-label="`安排到今天：${task.title}`"
-                  @click="scheduleToday(task.id, $event)"
-                  >安排到今天</Button
-                >
-              </li>
+            <p v-if="!recentTasks.length" class="muted task-section-empty">
+              暂无近期任务
+            </p>
+            <ul v-else class="today-card-list">
+              <UnplannedTaskCard
+                v-for="task in recentTasks"
+                :key="task.id"
+                :task="task"
+                :progress="readProgress(task)"
+                :recurring="Boolean(store.recurrences.get(task.id))"
+                @complete="setTaskDone(task.id, true, $event)"
+                @edit="edit"
+                @edit-menu="editFromMenu"
+                @delete="requestTaskDelete"
+                @history="showHistory"
+                @advance="transferTask($event, 'pending')"
+              />
             </ul>
           </section>
           <details v-if="!selecting" class="today-completed">
-            <summary>
-              今日已完成 <span>{{ todayCompletedCount }} 项</span>
+            <summary class="today-section-heading">
+              <span class="section-title">今日已完成</span>
+              <span class="completed-count">{{ todayCompletedCount }} 项</span>
               <ChevronDown :size="20" aria-hidden="true" />
             </summary>
             <p v-if="!todayCompletedCount" class="muted completed-empty">
@@ -931,33 +1010,29 @@ async function energy(event: Event) {
               :subtasks="subtasks"
               :recent-task-ids="recentTaskIds"
               @edit="edit"
+              @edit-menu="editFromMenu"
+              @delete-task="requestTaskDelete"
+              @history="showHistory"
               @focus-stage="focusStageControl"
             />
             <ul
               v-if="completedRecentTasks.length"
-              class="today-completed-tasks"
+              class="today-card-list today-completed-tasks"
             >
-              <li v-for="task in completedRecentTasks" :key="task.id">
-                <button
-                  class="check"
-                  type="button"
-                  :disabled="!readProgress(task).canChange"
-                  :aria-label="`恢复任务：${task.title}`"
-                  :aria-pressed="true"
-                  :data-stage-task-id="task.id"
-                  @click="setTaskDone(task.id, false, $event.detail === 0)"
-                >
-                  <Check :size="17" />
-                </button>
-                <div>
-                  <button class="task-name" type="button" @click="edit(task)">
-                    {{ task.title }}
-                  </button>
-                  <TaskProgressBar :progress="readProgress(task)" />
-                </div>
-              </li>
+              <UnplannedTaskCard
+                v-for="task in completedRecentTasks"
+                :key="task.id"
+                :task="task"
+                :progress="readProgress(task)"
+                done
+                @complete="setTaskDone(task.id, false, $event)"
+                @edit="edit"
+                @edit-menu="editFromMenu"
+                @delete="requestTaskDelete"
+              />
             </ul>
           </details>
+          <p class="sr-only" role="status">{{ transferNotice }}</p>
           <p v-if="historicalUnfinished" class="notice today-notice">
             有
             {{ historicalUnfinished }}
@@ -1034,220 +1109,237 @@ async function energy(event: Event) {
             <span>任务</span><span>{{ visibleTasks.length }} 项</span>
           </div>
           <div
-            v-for="{
-              item: task,
-              depth,
-              repeat,
-              checkbox,
-              progress,
-              doneToday,
-              doneThisRound,
-              overdue,
-            } in taskRows"
-            :key="task.id"
-            class="task-list-item"
-            :class="{ 'is-nested': depth > 0 }"
-            :style="{ '--task-indent': `${Math.min(depth, 4) * 16}px` }"
+            v-for="group in taskListGroups"
+            :key="group.id"
+            class="task-list-group"
           >
-            <button
-              v-if="!selecting && checkbox"
-              type="button"
-              class="check task-list-check"
-              role="checkbox"
-              :aria-checked="checkbox.checked"
-              :disabled="checkbox.disabled"
-              :aria-disabled="
-                checkbox.date ? Boolean(changingRepeatId) : undefined
-              "
-              :aria-label="`${task.title}的${checkbox.date ? '本轮' : '整体'}完成状态`"
-              :title="
-                checkbox.date
-                  ? `${checkbox.checked ? '撤销完成' : repeat?.overdue ? '补完成' : '完成'} · ${checkbox.date}`
-                  : undefined
-              "
-              @click="
-                checkbox.date
-                  ? setRepeatDone(task.id, checkbox.date, !checkbox.checked)
-                  : setTaskDone(task.id, !checkbox.checked, $event.detail === 0)
-              "
+            <div
+              v-for="{
+                item: task,
+                depth,
+                repeat,
+                recurrence,
+                checkbox,
+                progress,
+                doneToday,
+                doneThisRound,
+              } in group.rows"
+              :key="task.id"
+              class="task-list-item"
+              :class="{ 'is-nested': depth > 0 }"
+              :style="{ '--task-indent': `${Math.min(depth, 4) * 10}px` }"
             >
-              <SquareCheck
-                v-if="checkbox.checked"
-                :size="17"
-                aria-hidden="true"
-              />
-              <Square v-else :size="17" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              class="task-list-row"
-              :class="{ selected: selecting && isSelected(task.id) }"
-              :data-task-id="task.id"
-              :aria-pressed="selecting ? isSelected(task.id) : undefined"
-              :aria-description="
-                depth && task.parentId
-                  ? `所属任务 · ${tasksById.get(task.parentId)?.title}`
-                  : undefined
-              "
-              @click="selecting ? toggleSelection(task.id) : edit(task)"
-            >
-              <span
-                v-if="selecting"
-                class="select-box"
-                :class="{ checked: isSelected(task.id) }"
-                ><Check v-if="isSelected(task.id)" :size="12"
-              /></span>
-              <template v-else-if="!checkbox">
-                <CirclePause
-                  v-if="store.isRecurrenceStopped(task.id)"
-                  class="recurrence-stopped-icon"
+              <button
+                v-if="!selecting && checkbox"
+                type="button"
+                class="check task-list-check"
+                role="checkbox"
+                :aria-checked="checkbox.checked"
+                :disabled="checkbox.disabled"
+                :aria-disabled="
+                  checkbox.date ? Boolean(changingRepeatId) : undefined
+                "
+                :aria-label="`${task.title}的${checkbox.date ? '本轮' : '整体'}完成状态`"
+                :title="
+                  checkbox.date
+                    ? `${checkbox.checked ? '撤销完成' : repeat?.overdue ? '补完成' : '完成'} · ${checkbox.date}`
+                    : undefined
+                "
+                @click="
+                  checkbox.date
+                    ? setRepeatDone(task.id, checkbox.date, !checkbox.checked)
+                    : setTaskDone(
+                        task.id,
+                        !checkbox.checked,
+                        $event.detail === 0,
+                      )
+                "
+              >
+                <SquareCheck
+                  v-if="checkbox.checked"
                   :size="17"
                   aria-hidden="true"
                 />
-                <CircleCheck
-                  v-else-if="
-                    doneToday ||
-                    doneThisRound ||
-                    (task.status === 'done' && !store.recurrences.get(task.id))
-                  "
-                  :size="17"
-                />
+                <Square v-else :size="17" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                class="task-list-row"
+                :class="{ selected: selecting && isSelected(task.id) }"
+                :data-task-id="task.id"
+                :aria-pressed="selecting ? isSelected(task.id) : undefined"
+                :aria-description="
+                  depth && task.parentId
+                    ? `所属任务 · ${tasksById.get(task.parentId)?.title}`
+                    : undefined
+                "
+                @click="selecting ? toggleSelection(task.id) : edit(task)"
+              >
                 <span
-                  v-else-if="store.recurrences.has(task.id)"
-                  class="list-dot"
-                  aria-hidden="true"
-                ></span>
-              </template>
-              <span class="list-task-name">
-                <span class="task-title-line">
-                  <span>{{ task.title }}</span>
+                  v-if="selecting"
+                  class="select-box"
+                  :class="{ checked: isSelected(task.id) }"
+                  ><Check v-if="isSelected(task.id)" :size="12"
+                /></span>
+                <template v-else-if="!checkbox">
+                  <CirclePause
+                    v-if="store.isRecurrenceStopped(task.id)"
+                    class="recurrence-stopped-icon"
+                    :size="17"
+                    aria-hidden="true"
+                  />
+                  <CircleCheck
+                    v-else-if="
+                      doneToday ||
+                      doneThisRound ||
+                      (task.status === 'done' &&
+                        !store.recurrences.get(task.id))
+                    "
+                    :size="17"
+                  />
                   <span
-                    v-if="store.recurrences.get(task.id)"
-                    class="recurrence-tag"
-                  >
-                    <Repeat2 :size="12" aria-hidden="true" />重复
-                  </span>
-                </span>
-                <small
-                  v-if="task.parentId && !depth && tasksById.has(task.parentId)"
-                >
-                  所属任务 · {{ tasksById.get(task.parentId)?.title }}
-                </small>
-                <small
-                  v-if="store.recurrences.get(task.id)"
-                  class="list-repeat-rule"
-                  >{{
-                    recurrenceLabel(store.recurrences.get(task.id)!.rule)
-                  }}</small
-                >
-                <TaskProgressBar :progress="progress" />
-              </span>
-              <span class="list-task-details">
-                <span
-                  v-if="task.importance"
-                  class="task-importance"
-                  :class="{
-                    'task-importance-high': task.importance === 'high',
-                  }"
-                >
-                  重要性 · {{ importanceLabels[task.importance] }}
-                </span>
-                <small
-                  v-if="
-                    task.status === 'done' && !store.recurrences.get(task.id)
-                  "
-                  >{{ statusLabels.done }}</small
-                >
-                <template v-else-if="store.recurrences.get(task.id)">
-                  <small v-if="doneToday">今日已完成</small>
-                  <small v-else-if="doneThisRound">
-                    本轮已完成
-                    <time
-                      v-if="progress.visible && progress.roundDate"
-                      :datetime="progress.roundDate"
-                      >{{ progress.roundDate }}</time
-                    >
-                  </small>
-                  <small v-if="store.isRecurrenceStopped(task.id)"
-                    >已停止</small
-                  >
-                  <small
-                    v-else-if="repeat?.target"
-                    :class="{ 'repeat-overdue': repeat.overdue }"
-                  >
-                    {{
-                      repeat.overdue
-                        ? "逾期"
-                        : repeat.target === date
-                          ? "今日"
-                          : "下次"
-                    }}
-                    <time :datetime="repeat.target">{{ repeat.target }}</time>
-                  </small>
-                  <small v-else-if="repeat">重复已结束</small>
-                  <small v-else-if="!doneToday && !doneThisRound">
-                    随所属任务
-                    <time
-                      v-if="
-                        progress.visible &&
-                        progress.roundDate &&
-                        progress.roundDate < date
-                      "
-                      :datetime="progress.roundDate"
-                      >{{ progress.roundDate }}</time
-                    >
-                  </small>
+                    v-else-if="store.recurrences.has(task.id)"
+                    class="list-dot"
+                    aria-hidden="true"
+                  ></span>
                 </template>
-                <small v-else-if="task.status === 'abandoned'">主动放弃</small>
-                <small
-                  v-else-if="
-                    store.state.arrangements.some(
-                      (a) => a.taskId === task.id && a.date === date,
-                    )
-                  "
-                  >今日</small
+                <span
+                  class="list-task-name"
+                  :class="{ 'list-subtask-name': task.parentId }"
                 >
-                <small v-else-if="task.expectedDate">
-                  <template v-if="!task.startDate">预计完成 </template>
-                  <span
-                    :class="{ 'overdue-date': overdue }"
-                    :title="overdue ? '逾期' : undefined"
-                  >
-                    <span v-if="overdue" class="sr-only">逾期 · </span>
-                    <template v-if="task.startDate"
-                      >{{ task.startDate }} →
-                    </template>
-                    <time :datetime="task.expectedDate">{{
-                      task.expectedDate
-                    }}</time>
+                  <span class="task-title-line">
+                    <span class="list-task-title" :title="task.title">{{
+                      task.title
+                    }}</span>
+                    <span v-if="recurrence" class="recurrence-tag">
+                      <Repeat2 :size="12" aria-hidden="true" />重复
+                    </span>
+                    <TaskImportanceBadge
+                      v-if="
+                        !task.startDate &&
+                        !task.expectedDate &&
+                        (!repeat?.target || store.isRecurrenceStopped(task.id))
+                      "
+                      :importance="task.importance"
+                    />
                   </span>
-                </small>
-                <small v-else>{{
-                  task.startDate
-                    ? `预计开始 ${task.startDate}`
-                    : statusLabels[task.status]
-                }}</small>
-              </span>
-            </button>
-            <Button
-              v-if="!selecting && repeat"
-              class="repeat-history-action"
-              type="button"
-              variant="ghost"
-              :aria-label="`查看${task.title}的完成记录`"
-              @click="historyId = task.id"
-              >完成 {{ repeat.completionCount }} 次</Button
-            >
-            <Button
-              v-if="!selecting && schedulableTodayIds.has(task.id)"
-              class="schedule-today-action"
-              variant="outline"
-              type="button"
-              :disabled="schedulingToday"
-              :aria-label="`安排到今天：${task.title}`"
-              @click="scheduleToday(task.id, $event)"
-              >安排到今天</Button
-            >
+                  <span class="list-task-details">
+                    <TaskDates
+                      v-if="!recurrence"
+                      :start="task.startDate"
+                      :end="task.expectedDate"
+                      :importance="task.importance"
+                      :overdue="
+                        Boolean(
+                          task.expectedDate &&
+                          task.expectedDate < date &&
+                          task.status !== 'done' &&
+                          task.status !== 'abandoned' &&
+                          !arrangedTodayIds.has(task.id),
+                        )
+                      "
+                    />
+                    <small v-if="recurrence && !depth">{{
+                      recurrenceLabel(recurrence.rule)
+                    }}</small>
+                    <small v-if="task.status === 'done' && !recurrence">{{
+                      statusLabels.done
+                    }}</small>
+                    <template v-else-if="recurrence">
+                      <small v-if="doneToday">今日已完成</small>
+                      <small v-else-if="doneThisRound">
+                        本轮已完成
+                        <time
+                          v-if="progress.visible && progress.roundDate"
+                          :datetime="progress.roundDate"
+                          >{{ progress.roundDate }}</time
+                        >
+                      </small>
+                      <small v-if="store.isRecurrenceStopped(task.id)"
+                        >已停止</small
+                      >
+                      <span v-else-if="repeat?.target" class="task-date-line">
+                        <small :class="{ 'repeat-overdue': repeat.overdue }">
+                          {{
+                            repeat.overdue
+                              ? "逾期"
+                              : repeat.target === date
+                                ? "今日"
+                                : "下次"
+                          }}
+                          <time :datetime="repeat.target">{{
+                            repeat.target
+                          }}</time>
+                        </small>
+                        <TaskImportanceBadge :importance="task.importance" />
+                      </span>
+                      <small v-else-if="repeat">重复已结束</small>
+                      <small
+                        v-else-if="
+                          !doneToday &&
+                          !doneThisRound &&
+                          progress.visible &&
+                          progress.roundDate &&
+                          progress.roundDate < date
+                        "
+                      >
+                        <time :datetime="progress.roundDate">{{
+                          progress.roundDate
+                        }}</time>
+                      </small>
+                    </template>
+                    <small v-else-if="task.status === 'abandoned'"
+                      >主动放弃</small
+                    >
+                    <small v-else-if="arrangedTodayIds.has(task.id)"
+                      >今日</small
+                    >
+                    <small
+                      v-else-if="
+                        task.status !== 'todo' ||
+                        (!task.startDate && !task.expectedDate)
+                      "
+                      >{{ statusLabels[task.status] }}</small
+                    >
+                    <small
+                      v-if="
+                        task.parentId && !depth && tasksById.has(task.parentId)
+                      "
+                      :title="tasksById.get(task.parentId)?.title"
+                    >
+                      所属任务 · {{ tasksById.get(task.parentId)?.title }}
+                    </small>
+                  </span>
+                  <TaskProgressBar v-if="!task.parentId" :progress="progress" />
+                </span>
+              </button>
+              <div v-if="!selecting" class="task-list-actions">
+                <TaskMenu
+                  :task="task"
+                  @edit="editFromMenu"
+                  @delete="requestTaskDelete"
+                  @history="showHistory"
+                >
+                  <DropdownMenuItem
+                    v-if="
+                      schedulableTodayIds.has(task.id) ||
+                      (deferredIds.has(task.id) &&
+                        task.status !== 'done' &&
+                        task.status !== 'abandoned')
+                    "
+                    :disabled="transferring"
+                    @select="transferTask(task.id, 'pending')"
+                    >加入待推进</DropdownMenuItem
+                  >
+                  <DropdownMenuItem
+                    v-if="pendingIds.has(task.id)"
+                    :disabled="transferring"
+                    @select="transferTask(task.id, 'recent')"
+                    >移到近期任务</DropdownMenuItem
+                  >
+                </TaskMenu>
+              </div>
+            </div>
           </div>
           <p v-if="!visibleTasks.length" class="empty-state">
             {{
@@ -1339,11 +1431,15 @@ async function energy(event: Event) {
     <Modal
       v-model:open="deleteOpen"
       :title="
-        deleteTargets.length === 1 && store.recurrences.get(deleteTargets[0].id)
-          ? '删除重复任务'
-          : '删除任务'
+        menuDeletion?.parentId
+          ? '删除子任务'
+          : deleteTargets.length === 1 &&
+              store.recurrences.get(deleteTargets[0].id)
+            ? '删除重复任务'
+            : '删除任务'
       "
       description="任务、全部子任务、相关安排及完成记录将被删除，且无法恢复。"
+      @close-auto-focus="restoreDeleteFocus"
       ><div class="delete-summary">
         <p class="manage-count">
           将删除以下 <strong>{{ deleteTargets.length }}</strong> 项任务
@@ -1356,7 +1452,10 @@ async function energy(event: Event) {
         <p v-if="deleteTargets.length > 5" class="muted">
           以及另外 {{ deleteTargets.length - 5 }} 项
         </p>
-        <div v-if="affectedTemplates.length" class="notice">
+        <div
+          v-if="!menuDeletion?.parentId && affectedTemplates.length"
+          class="notice"
+        >
           <p>以下重复任务及其全部完成记录将被删除。</p>
           <ul class="delete-list">
             <li v-for="task in affectedTemplates" :key="task.id">
@@ -1382,7 +1481,8 @@ async function energy(event: Event) {
       v-if="historyTask"
       v-model:open="historyOpen"
       title="完成记录"
-      :description="historyTask.title"
+      :description="`${historyTask.title} · 完成 ${historyRecords.length} 次`"
+      @close-auto-focus="restoreHistoryFocus"
     >
       <p v-if="!historyRecords.length" class="muted">还没有完成记录。</p>
       <ul v-else class="repeat-completion-dates">
@@ -1396,6 +1496,16 @@ async function energy(event: Event) {
         </li>
       </ul>
     </Modal>
+    <Teleport to="body">
+      <div
+        v-if="dragging"
+        class="task-drag-preview"
+        :style="{ left: `${dragging.x}px`, top: `${dragging.y}px` }"
+        aria-hidden="true"
+      >
+        {{ dragging.title }}
+      </div>
+    </Teleport>
     <main v-if="editor" ref="detailPage" class="detail-page">
       <header class="detail-header">
         <button

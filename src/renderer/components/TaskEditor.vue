@@ -2,6 +2,7 @@
 import { ref, computed } from "vue";
 import Button from "./ui/button/Button.vue";
 import TaskProgressBar from "./TaskProgressBar.vue";
+import TaskImportanceBadge from "./TaskImportanceBadge.vue";
 import { useWorkspace } from "@/stores/workspace";
 import {
   affectedRecurringTasks,
@@ -236,7 +237,6 @@ const children = computed(() =>
       const progress = readProgress.value(task);
       return {
         task,
-        progress,
         label: taskStatusLabel(
           task,
           Boolean(store.recurrences.get(task.id)),
@@ -556,8 +556,11 @@ async function toggleRecurrence() {
           class="child-row"
           @click="emit('edit', child.task)"
         >
-          {{ child.label }} · {{ child.task.title }}
-          <TaskProgressBar :progress="child.progress" />
+          <span class="child-row-title" :title="child.task.title">{{
+            child.task.title
+          }}</span>
+          <TaskImportanceBadge :importance="child.task.importance" />
+          <small>{{ child.label }}</small>
         </button>
         <Button
           type="button"

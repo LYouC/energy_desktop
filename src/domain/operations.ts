@@ -83,6 +83,37 @@ export function unplannedTasksOnDate(state: State, date: string) {
   });
 }
 
+export function deferredTaskIds(state: State, date: string) {
+  const planned = new Set(
+    state.arrangements
+      .filter((item) => item.date === date)
+      .map((item) => item.taskId),
+  );
+  const skipped = new Set(
+    state.skippedOccurrences
+      .filter(({ arrangement }) => arrangement.date === date)
+      .map(({ arrangement }) => arrangement.taskId),
+  );
+  const recurrences = effectiveRecurrences(state.tasks);
+  const schedules = new Map(
+    state.repeatSchedules.map((entry) => [entry.taskId, entry]),
+  );
+  return new Set(
+    state.deferredToday
+      .filter((item) => {
+        if (item.date !== date || planned.has(item.taskId)) return false;
+        const repeat = recurrences.get(item.taskId);
+        return (
+          !repeat ||
+          (skipped.has(item.taskId) &&
+            !schedules.get(repeat.sourceId)?.stoppedOn &&
+            nextRecurrenceDate(repeat.rule, date) === date)
+        );
+      })
+      .map((item) => item.taskId),
+  );
+}
+
 function hasCompletedOrdinaryAncestor(tasks: Task[], taskId: string) {
   const byId = new Map(tasks.map((task) => [task.id, task]));
   return taskAncestorIds(byId, taskId).some(
@@ -201,6 +232,9 @@ function schedule(state: State, taskId: string, date: string, scope: string) {
     existing.scope = scope;
     existing.done = false;
   } else state.arrangements.push({ taskId, date, scope, done: false });
+  state.deferredToday = state.deferredToday.filter(
+    (entry) => entry.taskId !== taskId || entry.date !== date,
+  );
   task.version++;
 }
 function removeArrangement(state: State, taskId: string, date: string) {
@@ -409,6 +443,9 @@ function restoreOccurrence(
       if (member.groupRootId === taskId) restoreOccurrenceMember(state, member);
     }
   } else restoreOccurrenceMember(state, removed);
+  state.deferredToday = state.deferredToday.filter(
+    (entry) => entry.taskId !== taskId || entry.date !== date,
+  );
 }
 function restoreOccurrenceMember(state: State, removed: SkippedOccurrence) {
   const skipped = state.skippedOccurrences;
@@ -425,6 +462,62 @@ function restoreOccurrenceMember(state: State, removed: SkippedOccurrence) {
     (dayIndices.at(-1) ?? state.arrangements.length - 1) + 1;
   state.arrangements.splice(position, 0, removed.arrangement);
   advanceArrangementVersion(state, removed.arrangement);
+}
+
+function deferToday(state: State, taskId: string, date: string) {
+  const task = findTask(state, taskId);
+  const current = state.arrangements.find(
+    (item) => item.taskId === taskId && item.date === date,
+  );
+  if (!current || !isArrangementPending(current, task)) return;
+  let arrangements: Arrangement[] = [];
+  if (current.recurrence) {
+    skipOccurrence(state, taskId, date, date);
+  } else {
+    const ids = taskSubtreeIds(state.tasks, [taskId]);
+    const open = new Set(
+      state.tasks.filter(isTaskOpen).map((entry) => entry.id),
+    );
+    arrangements = state.arrangements.filter(
+      (item) =>
+        item.date === date && ids.has(item.taskId) && open.has(item.taskId),
+    );
+    for (const item of arrangements)
+      removeArrangement(state, item.taskId, date);
+  }
+  state.deferredToday = state.deferredToday.filter(
+    (item) => item.taskId !== taskId,
+  );
+  state.deferredToday.push({ taskId, date, arrangements });
+}
+
+function scheduleToday(state: State, taskId: string, date: string) {
+  const deferral = state.deferredToday.find((item) => item.taskId === taskId);
+  if (
+    deferral &&
+    deferredTaskIds(state, date).has(taskId) &&
+    effectiveRecurrences(state.tasks).get(taskId)
+  ) {
+    const existing = new Set(state.arrangements);
+    restoreOccurrence(state, taskId, date, date);
+    const restored = state.arrangements.filter((item) => !existing.has(item));
+    state.arrangements = state.arrangements
+      .filter((item) => existing.has(item))
+      .concat(restored);
+  } else {
+    const available = new Map(
+      schedulableTodayTasks(state, date).map((task) => [task.id, task]),
+    );
+    const task = available.get(taskId);
+    if (!task) return;
+    if (deferral?.arrangements.length) {
+      const ids = taskSubtreeIds(state.tasks, [taskId]);
+      for (const item of deferral.arrangements) {
+        if (ids.has(item.taskId) && available.has(item.taskId))
+          schedule(state, item.taskId, date, item.scope);
+      }
+    } else schedule(state, taskId, date, task.title);
+  }
 }
 function saveTask(state: State, input: Task, date: string, now: string) {
   const old = state.tasks.find((task) => task.id === input.id);
@@ -811,13 +904,12 @@ export function applyCommand(
       schedule(state, command.taskId, command.date, command.scope);
       break;
     case "scheduleToday": {
-      if (command.date !== date) break;
-      const task = schedulableTodayTasks(state, date).find(
-        ({ id }) => id === command.taskId,
-      );
-      if (task) schedule(state, task.id, date, task.title);
+      if (command.date === date) scheduleToday(state, command.taskId, date);
       break;
     }
+    case "deferToday":
+      if (command.date === date) deferToday(state, command.taskId, date);
+      break;
     case "unschedule":
       removeArrangement(state, command.taskId, command.date);
       break;

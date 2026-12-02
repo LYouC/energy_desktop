@@ -100,15 +100,29 @@ try {
   const rows = page.locator(".task-list-row");
   const parentRow = rows.filter({ hasText: "买洗衣液" });
   const overdueDate = parentRow.getByTitle("逾期");
-  await expect(overdueDate).toContainText(`${parentStart} → ${parentEnd}`);
+  await expect(overdueDate.locator("time")).toHaveText([
+    parentStart.slice(2),
+    parentEnd.slice(2),
+  ]);
   await expect(overdueDate).toHaveCSS("color", "rgb(144, 75, 63)");
   await expect(
-    page.getByRole("button", { name: "安排到今天：买洗衣液" }),
+    page.getByRole("button", { name: "买洗衣液的任务操作" }),
   ).toBeVisible();
-  await expect(page.locator(".task-list-item").nth(1)).toHaveClass(/is-nested/);
+  const family = page.locator(".task-list-group").filter({ has: parentRow });
+  await expect(
+    family.locator(".task-list-item.is-nested").filter({ hasText: "选择规格" }),
+  ).toBeVisible();
+  await expect(family.getByRole("progressbar")).toHaveCount(1);
+  await expect(family.locator(".list-subtask-name")).toHaveCSS(
+    "display",
+    "flex",
+  );
+  await page.screenshot({ path: "test-results/all-tasks-light.png" });
   const importanceFilter = page.getByLabel("按重要性筛选");
   await expect(importanceFilter).toHaveValue("all");
-  await expect(parentRow).toContainText("重要性 · 高");
+  await expect(parentRow.locator(".task-dates + .task-importance")).toHaveText(
+    "关键",
+  );
   await importanceFilter.selectOption("high");
   await expect(rows).toHaveCount(1);
   const search = page.getByLabel("搜索任务");
@@ -116,9 +130,7 @@ try {
   await expect(page.getByText("没有匹配的任务。")).toBeVisible();
   await search.clear();
   await page.getByRole("button", { name: "管理", exact: true }).click();
-  await expect(page.getByRole("button", { name: /^安排到今天/ })).toHaveCount(
-    0,
-  );
+  await expect(page.locator(".task-list-actions")).toHaveCount(0);
   await page.getByRole("button", { name: "全选", exact: true }).click();
   await expect(parentRow).toHaveAttribute("aria-pressed", "true");
   await importanceFilter.selectOption({ label: "未设置重要性" });
@@ -152,8 +164,11 @@ try {
   detail = page.locator(".detail-page");
   await page.getByRole("button", { name: /所有任务/ }).click();
   await expect(
-    page.locator(".task-list-row").filter({ hasText: "买洗衣液" }),
-  ).toContainText("重要性 · 高");
+    page
+      .locator(".task-list-row")
+      .filter({ hasText: "买洗衣液" })
+      .locator(".task-importance"),
+  ).toHaveText("关键");
   await page.locator(".task-list-row").filter({ hasText: "选择规格" }).click();
   await expect(detail.getByLabel("预计开始日期")).toHaveCount(0);
   await expect(detail.getByLabel("进度权重")).toHaveValue("0.45");
@@ -297,15 +312,19 @@ try {
     beforePlan.arrangements.some((item) => item.taskId === dueTask.id),
   ).toBe(false);
   const milkRow = listRows.filter({ hasText: "吃牛奶" });
-  await expect(milkRow).toContainText(`预计完成 ${today}`);
+  await expect(milkRow.locator(".task-dates time")).toHaveText([
+    today.slice(2),
+    today.slice(2),
+  ]);
   await expect(milkRow.getByTitle("逾期")).toHaveCount(0);
   await page.getByRole("button", { name: "今日任务", exact: true }).click();
   const dueSection = page.getByRole("region", { name: "近期任务" });
   await expect(dueSection).toContainText("吃牛奶");
   await dueSection
-    .getByRole("button", { name: "安排到今天：吃牛奶" })
+    .getByRole("button", { name: "吃牛奶的任务操作" })
     .press("Enter");
-  await expect(dueSection).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "加入待推进" }).press("Enter");
+  await expect(dueSection.locator(".task-card")).toHaveCount(0);
   await expect(
     page.locator(".task-card").filter({ hasText: "吃牛奶" }),
   ).toBeVisible();
@@ -374,7 +393,7 @@ try {
   }, tomorrow);
   await page.getByRole("button", { name: /所有任务/ }).click();
   const action = page.getByRole("button", {
-    name: "安排到今天：整理明天的材料",
+    name: "整理明天的材料的任务操作",
   });
   const futureRow = page
     .locator(".task-list-row")
@@ -385,12 +404,13 @@ try {
   await expect(futureRow).not.toContainText(tomorrow);
   await expect(futureRow.getByTitle("逾期")).toHaveCount(0);
   await expect(action).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "安排到今天：选择规格" }),
-  ).toHaveCount(0);
-  await expect(
-    page.getByRole("button", { name: "安排到今天：吃牛奶" }),
-  ).toHaveCount(0);
+  for (const title of ["选择规格", "吃牛奶"]) {
+    await page.getByRole("button", { name: `${title}的任务操作` }).click();
+    await expect(
+      page.getByRole("menuitem", { name: "加入待推进" }),
+    ).toHaveCount(0);
+    await page.keyboard.press("Escape");
+  }
   await expect
     .poll(() =>
       page
@@ -408,13 +428,14 @@ try {
     });
   });
   await action.press("Enter");
+  await page.getByRole("menuitem", { name: "加入待推进" }).press("Enter");
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(action).toBeFocused();
   await expect(action).toBeEnabled();
   await action.press("Enter");
+  await page.getByRole("menuitem", { name: "加入待推进" }).press("Enter");
   await expect(detail).toHaveCount(0);
-  await expect(action).toHaveCount(0);
-  await expect(futureRow).toBeFocused();
+  await expect(action).toBeFocused();
   await expect(futureRow).toContainText("今日");
   await page.getByRole("button", { name: "今日任务", exact: true }).click();
   await expect(page.locator(".today-plan .task-name")).toHaveText([
@@ -455,12 +476,13 @@ try {
   await page.reload();
   await page.getByRole("button", { name: /所有任务/ }).click();
   const afterMidnight = page.getByRole("button", {
-    name: "安排到今天：买洗衣液",
+    name: "买洗衣液的任务操作",
   });
   await expect(afterMidnight).toBeVisible();
   await page.clock.setSystemTime(currentTime);
   await afterMidnight.click();
-  await expect(afterMidnight).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "加入待推进" }).click();
+  await expect(listParent).toContainText("今日");
   const refreshed = await page.evaluate(() => window.desktop.load());
   expect(refreshed.arrangements.at(-1)).toEqual({
     taskId: parent.id,
@@ -468,6 +490,83 @@ try {
     scope: "买洗衣液",
     done: false,
   });
+  const longTitle =
+    "这是一条用于确认窄窗口里任务标题始终只占一行的很长很长的任务名称";
+  await page.evaluate(
+    async ({ title, date }) => {
+      const state = await window.desktop.load();
+      await window.desktop.execute(state.revision, {
+        type: "saveTask",
+        task: {
+          ...state.tasks[0],
+          id: "long-title",
+          title,
+          status: "todo",
+          parentId: null,
+          startDate: date,
+          expectedDate: date,
+          importance: "optional",
+          progressEnabled: false,
+          version: 0,
+        },
+      });
+    },
+    { title: longTitle, date: tomorrow },
+  );
+  await page.reload();
+  await page.getByRole("button", { name: "所有任务", exact: true }).click();
+  const longTask = page
+    .locator(".task-list-item")
+    .filter({ hasText: longTitle });
+  const longLabel = longTask.getByTitle(longTitle, { exact: true });
+  await expect(longLabel).toHaveCSS("white-space", "nowrap");
+  await expect(longLabel).toHaveCSS("text-overflow", "ellipsis");
+  expect(
+    await longLabel.evaluate((label) => label.scrollWidth > label.clientWidth),
+  ).toBe(true);
+  await expect(longTask.locator("time")).toHaveText([
+    tomorrow.slice(2),
+    tomorrow.slice(2),
+  ]);
+  const longBadge = longTask.locator(".task-dates + .task-importance");
+  await expect(longBadge).toHaveText("可选");
+  expect(
+    await longBadge.evaluate((badge) => {
+      const range = badge.previousElementSibling.getBoundingClientRect();
+      const label = badge.getBoundingClientRect();
+      return (
+        label.left > range.right &&
+        Math.abs(
+          label.top + label.height / 2 - (range.top + range.height / 2),
+        ) < 2
+      );
+    }),
+  ).toBe(true);
+  const schedule = await longTask
+    .getByRole("button", { name: `${longTitle}的任务操作` })
+    .boundingBox();
+  const longRow = await longTask.locator(".task-list-row").boundingBox();
+  expect(schedule.x).toBeGreaterThanOrEqual(longRow.x + longRow.width);
+  expect(schedule.y + schedule.height / 2).toBeCloseTo(
+    longRow.y + longRow.height / 2,
+  );
+  await page.screenshot({ path: "test-results/all-tasks-narrow-dark.png" });
+  const childMenu = page.getByRole("button", { name: "选择规格的任务操作" });
+  const removeChild = page.getByRole("menuitem", { name: "删除子任务" });
+  const deleteDialog = page.getByRole("dialog", { name: "删除子任务" });
+  await childMenu.press("Enter");
+  await removeChild.press("Enter");
+  await expect(deleteDialog).toContainText("选择规格");
+  await deleteDialog.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(childMenu).toBeFocused();
+  await childMenu.click();
+  await removeChild.click();
+  await deleteDialog
+    .getByRole("button", { name: "删除 1 项", exact: true })
+    .click();
+  await expect(childMenu).toHaveCount(0);
+  await expect(listParent).toBeFocused();
+  await expect(futureRow).toBeVisible();
   expect(errors).toEqual([]);
   console.log(
     "PASS: task fields, shared child editor, filters, both schedule-to-today entries, SQLite restart, themes and narrow layout; no model calls",

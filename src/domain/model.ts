@@ -13,15 +13,16 @@ export const statusLabels = {
   done: "整体完成",
   abandoned: "主动放弃",
 } as const;
-const taskImportance = z.enum(["high", "medium", "low"]);
+const taskImportance = z.enum(["high", "medium", "low", "optional"]);
 const taskImportanceSchema = taskImportance.nullable();
 export const importanceLabels: Record<
   z.infer<typeof taskImportance>,
   string
 > = {
-  high: "高",
-  medium: "中",
-  low: "低",
+  high: "关键",
+  medium: "优先",
+  low: "常规",
+  optional: "可选",
 };
 const recurrenceDate = z.iso.date();
 export const recurrenceRuleSchema = z.discriminatedUnion("type", [
@@ -230,6 +231,13 @@ export const stateSchema = z.object({
     ),
   ),
   arrangements: z.array(arrangementSchema),
+  deferredToday: z.array(
+    z.object({
+      taskId: z.string(),
+      date: recurrenceDate,
+      arrangements: z.array(arrangementSchema),
+    }),
+  ),
   repeatSchedules: z.array(
     z.object({
       taskId: z.string(),
@@ -317,6 +325,11 @@ export const commandSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("scheduleToday"),
+    taskId: z.string(),
+    date: recurrenceDate,
+  }),
+  z.object({
+    type: z.literal("deferToday"),
     taskId: z.string(),
     date: recurrenceDate,
   }),
@@ -429,6 +442,7 @@ export function emptyState(): State {
     revision: 0,
     tasks: [],
     arrangements: [],
+    deferredToday: [],
     repeatSchedules: [],
     repeatCompletions: [],
     repeatTaskProgress: [],

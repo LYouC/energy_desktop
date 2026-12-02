@@ -10,6 +10,7 @@ import {
 } from "reka-ui";
 import { X } from "lucide-vue-next";
 defineProps<{ title: string; description?: string }>();
+const emit = defineEmits<{ closeAutoFocus: [event: Event] }>();
 const open = defineModel<boolean>("open", { required: true });
 
 function keepOpenForWindowControls(
@@ -27,6 +28,7 @@ function keepOpenForWindowControls(
       <DialogContent
         class="modal-content"
         @interact-outside="keepOpenForWindowControls"
+        @close-auto-focus="emit('closeAutoFocus', $event)"
       >
         <div class="modal-heading">
           <DialogTitle>{{ title }}</DialogTitle><DialogClose

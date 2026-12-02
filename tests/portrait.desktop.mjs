@@ -45,6 +45,13 @@ try {
     const execute = async (command) => {
       state = await window.desktop.execute(state.revision, command);
     };
+    const importance = {
+      notes: "high",
+      range: "high",
+      due: "medium",
+      start: "low",
+      spare: "optional",
+    };
     for (const [id, title, start, end, parentId] of [
       ["notes", "整理项目笔记", -1, 2],
       ["summary", "归纳本周结论", null, null, "notes"],
@@ -52,6 +59,7 @@ try {
       ["range", "准备演示材料", -1, 2],
       ["due", "提交周报", null, 0],
       ["start", "启动读书计划", 0, null],
+      ["spare", "有空再整理", 0, 0],
       ["past", "过去的任务", -3, -1],
       ["future", "未来的任务", 1, 3],
       ["undated", "无日期任务", null, null],
@@ -66,7 +74,7 @@ try {
           expectedDate: end === null ? "" : shiftedDate(end),
           description: "",
           status: "todo",
-          importance: null,
+          importance: importance[id] ?? null,
           progressEnabled: false,
           progressWeight: null,
           progressStage: 0,
@@ -89,8 +97,21 @@ try {
     "准备演示材料",
     "提交周报",
     "启动读书计划",
+    "有空再整理",
   ]);
+  await expect(recent.locator(".task-dates")).toHaveText(
+    Array(4).fill(/^\d{2}-\d{2}-\d{2} -> \d{2}-\d{2}-\d{2}$/),
+  );
+  const badges = recent.locator(".task-dates + .task-importance");
+  await expect(badges).toHaveText(["关键", "优先", "常规", "可选"]);
+  const badgeColors = await badges.evaluateAll((elements) =>
+    elements.map((badge) => getComputedStyle(badge).color),
+  );
+  expect(new Set(badgeColors).size).toBe(4);
   await expect(page.locator(".focused .task-name")).toHaveText("整理项目笔记");
+  await expect(
+    page.locator(".focused .task-dates + .task-importance"),
+  ).toHaveText("关键");
   await expect(page.locator(".focused .task-child-name")).toHaveText(
     "归纳本周结论",
   );
@@ -102,12 +123,65 @@ try {
     recent.getByRole("button", { name: "准备演示材料", exact: true }),
   ).toHaveCount(0);
   await page.locator(".today-completed > summary").click();
+  const completedCard = page.locator(".today-completed .unplanned-card");
+  await expect(completedCard).toHaveCount(1);
+  await expect(
+    completedCard.locator(".task-dates + .task-importance"),
+  ).toHaveText("关键");
+  await completedCard.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: "test-results/today-completed-light.png" });
   await page.getByRole("button", { name: "恢复任务：准备演示材料" }).click();
-  await recent
-    .getByRole("button", { name: "安排到今天：准备演示材料" })
-    .click();
-  await expect(page.locator(".today-plan")).toContainText("准备演示材料");
+  await page.locator(".main-scroll").evaluate((scroll) => {
+    scroll.scrollTop = 0;
+  });
+  const pending = page.getByRole("region", { name: "待推进", exact: true });
+  const rangeTitle = { name: "准备演示材料", exact: true };
+  const drag = async (source, target, touch = false) => {
+    const from = await source.boundingBox();
+    const to = await target.boundingBox();
+    const start = {
+      x: Math.round(from.x + 12),
+      y: Math.round(from.y + from.height / 2),
+    };
+    const end = { x: Math.round(to.x + 60), y: Math.round(to.y + 18) };
+    if (touch) {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [start],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [end],
+      });
+      await expect(target).toHaveClass(/drop-active/);
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+      await cdp.detach();
+    } else {
+      await page.mouse.move(start.x, start.y);
+      await page.mouse.down();
+      await page.mouse.move(end.x, end.y, { steps: 8 });
+      await expect(target).toHaveClass(/drop-active/);
+      await page.mouse.up();
+    }
+  };
+  await drag(recent.getByRole("button", rangeTitle), pending);
+  await expect(page.locator(".today-plan .task-head .task-name")).toHaveText([
+    "整理项目笔记",
+    "回复邮件",
+    "准备演示材料",
+  ]);
   await expect(recent).not.toContainText("准备演示材料");
+  await drag(pending.getByRole("button", rangeTitle), recent, true);
+  await expect(recent.getByRole("button", rangeTitle)).toBeVisible();
+  await expect(pending.getByRole("button", rangeTitle)).toHaveCount(0);
+  await drag(recent.getByRole("button", rangeTitle), pending);
+  await expect(pending.locator(".task-head .task-name").last()).toHaveText(
+    "准备演示材料",
+  );
 
   const note = page.getByRole("button", { name: "整理项目笔记", exact: true });
   await note.click();
@@ -180,6 +254,11 @@ try {
   await page.reload();
   await expect(today).toHaveAttribute("aria-current", "page");
   await expect(page.locator("html")).toHaveClass(/dark/);
+  await expect(badges).toHaveText(["优先", "常规", "可选"]);
+  const darkBadgeColors = await badges.evaluateAll((elements) =>
+    elements.map((badge) => getComputedStyle(badge).color),
+  );
+  expect(new Set([...badgeColors, ...darkBadgeColors]).size).toBe(7);
   await page.screenshot({ path: "test-results/portrait-today-dark.png" });
 
   const nativeWindow = await app.browserWindow(page);
@@ -199,6 +278,20 @@ try {
   await expect
     .poll(() => page.evaluate(() => innerWidth))
     .toBeLessThanOrEqual(321);
+  expect(
+    await badges.first().evaluate((badge) => {
+      const range = badge.previousElementSibling.getBoundingClientRect();
+      const label = badge.getBoundingClientRect();
+      const card = badge.closest(".task-card").getBoundingClientRect();
+      return (
+        label.left > range.right &&
+        label.right < card.right &&
+        Math.abs(
+          label.top + label.height / 2 - (range.top + range.height / 2),
+        ) < 2
+      );
+    }),
+  ).toBe(true);
   for (const tab of [today, all, settings]) {
     await tab.click();
     expect(

@@ -15,14 +15,16 @@ try {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await expect(page.locator(".empty-state")).toContainText("给今天一个开始");
-  await page.evaluate(async () => {
+  const longTitle =
+    "今天唯一需要处理的任务名称特别长，用来检查窄窗口下是否只显示一行";
+  await page.evaluate(async (title) => {
     const state = await window.desktop.load();
     const now = new Date();
     await window.desktop.execute(state.revision, {
       type: "saveTask",
       task: {
         id: "last-due",
-        title: "今天唯一的预计任务",
+        title,
         description: "",
         status: "todo",
         parentId: null,
@@ -36,11 +38,25 @@ try {
         version: 0,
       },
     });
-  });
+  }, longTitle);
   await page.reload();
-  await page
-    .getByRole("button", { name: "完成任务：今天唯一的预计任务" })
-    .press("Space");
+  const due = page.getByRole("region", { name: "近期任务" });
+  await page.setViewportSize({ width: 320, height: 900 });
+  const recentTitle = due.getByRole("button", { name: longTitle, exact: true });
+  await expect(recentTitle).toHaveCSS("text-overflow", "ellipsis");
+  await expect(recentTitle).toHaveCSS("white-space", "nowrap");
+  expect(
+    await recentTitle.evaluate(
+      (title) => title.scrollWidth > title.clientWidth,
+    ),
+  ).toBe(true);
+  const dates = due.locator("time");
+  await expect(dates.first()).toHaveText(/^\d{2}-\d{2}-\d{2}$/);
+  await expect(dates.last()).toHaveText(await dates.first().textContent());
+  const completeDue = due.getByRole("button", {
+    name: `完成任务：${longTitle}`,
+  });
+  await completeDue.press("Space");
   await expect
     .poll(() =>
       page.evaluate(async () => {
@@ -54,21 +70,19 @@ try {
     .toEqual({ status: "done", arrangements: 0 });
   const completed = page.locator(".today-completed");
   const completedSummary = completed.locator(":scope > summary");
-  const due = page.getByRole("region", { name: "近期任务" });
-  await expect(due).toHaveCount(0);
-  await expect(completedSummary).toHaveText("今日已完成 1 项");
+  const completedCount = completedSummary.locator(".completed-count");
+  await expect(due.locator(".task-card")).toHaveCount(0);
+  await expect(completedCount).toHaveText("1 项");
   await expect(completedSummary).toBeFocused();
   await expect(page.locator(".empty-state")).toHaveCount(0);
   await page.reload();
-  await expect(completedSummary).toHaveText("今日已完成 1 项");
+  await expect(completedCount).toHaveText("1 项");
   await completedSummary.click();
   await completed
-    .getByRole("button", { name: "恢复任务：今天唯一的预计任务" })
+    .getByRole("button", { name: `恢复任务：${longTitle}` })
     .press("Space");
-  await expect(
-    due.getByRole("button", { name: "完成任务：今天唯一的预计任务" }),
-  ).toBeFocused();
-  await expect(completedSummary).toHaveText("今日已完成 0 项");
+  await expect(completeDue).toBeFocused();
+  await expect(completedCount).toHaveText("0 项");
   await page.evaluate(async () => {
     let state = await window.desktop.load();
     const now = new Date();
@@ -133,6 +147,7 @@ try {
       scope: "独立的子任务范围",
     });
   });
+  await page.setViewportSize({ width: 1280, height: 950 });
   await page.reload();
   const focus = page.locator(".task-card.focused");
   const queue = page.getByRole("region", { name: "其余待推进" });
@@ -140,6 +155,35 @@ try {
     /focused/,
   );
   await expect(focus).toContainText("写博客");
+  await expect(focus.getByRole("progressbar")).toHaveCount(1);
+  await expect(focus.locator(".task-progress")).toHaveCSS(
+    "margin-bottom",
+    "0px",
+  );
+  expect(
+    await focus.evaluate((card) => {
+      const lastChild = card.querySelector(".task-children > :last-child");
+      return (
+        card.getBoundingClientRect().bottom -
+        lastChild.getBoundingClientRect().bottom
+      );
+    }),
+  ).toBeLessThanOrEqual(5);
+  const focusedChild = focus
+    .locator(".task-child-row")
+    .filter({ hasText: "已安排的子任务" });
+  await expect(focusedChild.getByRole("progressbar")).toHaveCount(0);
+  await expect(focusedChild.locator(".task-child-name")).toHaveCSS(
+    "white-space",
+    "nowrap",
+  );
+  await expect(focusedChild.locator(".task-title-line small")).toHaveText(
+    "独立的子任务范围",
+  );
+  await expect(focus.locator(".stage-goal")).toHaveCSS(
+    "text-overflow",
+    "ellipsis",
+  );
   await expect(due).toBeVisible();
   expect((await focus.boundingBox()).y).toBeLessThan(
     (await due.boundingBox()).y,
@@ -154,7 +198,7 @@ try {
   await select.press("Space");
   await expect(select).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "完成", exact: true }).click();
-  await expect(completedSummary).toHaveText("今日已完成 2 项");
+  await expect(completedCount).toHaveText("2 项");
   await expect(completed.getByText("洗衣服", { exact: true })).toBeHidden();
 
   for (const theme of ["light", "dark"]) {
@@ -204,7 +248,7 @@ try {
     "待推进的任务已完成",
   );
   await due.getByRole("button", { name: "完成任务：预计完成提醒" }).click();
-  await expect(due).toHaveCount(0);
+  await expect(due.locator(".task-card")).toHaveCount(0);
   await expect(page.locator(".today-finished")).toHaveText(
     "待推进的任务已完成",
   );
@@ -219,7 +263,7 @@ try {
       page.locator(".task-list-row").filter({ hasText: title }),
     ).toContainText("整体完成");
   await page.getByRole("button", { name: "今日任务", exact: true }).click();
-  await expect(completedSummary).toHaveText("今日已完成 7 项");
+  await expect(completedCount).toHaveText("7 项");
   await completedSummary.click();
   await expect(
     completed.getByRole("button", { name: "预计完成提醒", exact: true }),
@@ -246,6 +290,38 @@ try {
   await expect(
     page.locator(".task-list-row").filter({ hasText: "已完成的归档任务" }),
   ).toContainText("整体完成");
+  await page.getByRole("button", { name: "今日任务", exact: true }).click();
+  const parentCard = page.locator("article.task-card").filter({
+    has: page.getByRole("button", { name: "写博客", exact: true }),
+  });
+  const childMenu = parentCard.getByRole("button", {
+    name: "已安排的子任务的安排操作",
+  });
+  await childMenu.press("Enter");
+  const deleteChild = page.getByRole("menuitem", { name: "删除子任务" });
+  await expect(deleteChild).toBeVisible();
+  await deleteChild.press("Enter");
+  const confirm = page.getByRole("dialog", { name: "删除子任务" });
+  await expect(confirm).toContainText("已安排的子任务");
+  await confirm.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(childMenu).toBeFocused();
+  await childMenu.click();
+  await deleteChild.click();
+  await confirm.getByRole("button", { name: "删除 1 项", exact: true }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(parentCard).toBeVisible();
+  await expect(parentCard).not.toContainText("已安排的子任务");
+  await expect(
+    parentCard.getByRole("button", { name: "完成任务", exact: true }),
+  ).toBeFocused();
+  const afterDeletion = await page.evaluate(() => window.desktop.load());
+  expect(afterDeletion.tasks.map(({ id }) => id)).toContain("blog");
+  for (const id of ["child", "grandchild"]) {
+    expect(afterDeletion.tasks.some((task) => task.id === id)).toBe(false);
+    expect(afterDeletion.arrangements.some(({ taskId }) => taskId === id)).toBe(
+      false,
+    );
+  }
   expect(errors).toEqual([]);
   console.log(
     "PASS: focus-first, queue ordering, scheduled and unscheduled completion, restoration, light/dark themes, narrow layout",

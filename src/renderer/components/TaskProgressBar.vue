@@ -42,6 +42,12 @@ const label = computed(() =>
   height: 5px;
   appearance: none;
 }
+:is(.task-card, .recent-tasks, .today-completed-tasks, .list-task-name)
+  .task-progress {
+  margin-block: 1px 0;
+  gap: 2px 7px;
+  line-height: 1.35;
+}
 .task-progress progress::-webkit-progress-bar {
   background: var(--line);
   border-radius: 4px;

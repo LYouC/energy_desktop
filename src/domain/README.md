@@ -12,11 +12,11 @@
 
 任务属性包括名称 `title`、状态 `status`、重要性 `importance`、说明 `description`、所属任务 `parentId`，以及系统维护的 `id/version/updatedAt`。普通任务和子任务共用 `newTask(parentId?)` 与同一 schema。预计开始 `startDate` 和预计完成 `expectedDate` 由顶层一次性任务维护，可留空，开始不得晚于完成。说明承载目标、背景和进展等内容。
 
-重要性取 `high`、`medium`、`low` 或 `null`。任务创建时默认为 `null`，完整的 `saveTask` 命令包含该字段，传入 `null` 清空标注。
+重要性取 `high`、`medium`、`low`、`optional` 或 `null`，分别对应关键、优先、常规、可选和未设置。完整的 `saveTask` 命令包含该字段。
 
 安排独立于任务日期，安排、取消和完成均保留预计起止日期。`saveTask` 保存任务属性，安排通过独立命令操作。父子关系表示包含，校验存在性与循环。
 
-`schedulableTodayTasks` 查询可新增当天安排的开放一次性任务，排除已有当天安排或移除记录的任务。`scheduleToday` 供「所有任务」和「近期任务」使用，写入时重新核对本地日期和入队资格，并以任务名追加安排。
+`schedulableTodayTasks` 查询可新增当天安排的开放一次性任务。`deferToday` 保留普通任务组当前的推进范围，或暂移当天重复轮次。`deferredTaskIds` 提供可展示的暂移任务，`scheduleToday` 在校验日期和资格后追加首次安排或把暂移安排恢复到队尾。
 
 普通安排使用调整卡记录的目标日期。`newArrangementOnly` 标记新增整项安排，应用时校验目标日期的入队资格。界面通过 `respondToCard` 确认单张卡。业务校验失败时保留任务和安排，单独保存卡片失败原因。对话预演与提交共用严格的 `resolve`，失败会回滚并返回错误。
 

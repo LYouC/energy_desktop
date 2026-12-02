@@ -210,6 +210,13 @@ export function repeatTaskStatuses(state: State, date: string) {
 export function synchronizeRecurrence(state: State, date: string): boolean {
   let changed = false;
   const tasks = new Map(state.tasks.map((task) => [task.id, task]));
+  const currentDeferrals = state.deferredToday.filter(
+    (entry) => entry.date === date && tasks.has(entry.taskId),
+  );
+  if (currentDeferrals.length !== state.deferredToday.length) {
+    state.deferredToday = currentDeferrals;
+    changed = true;
+  }
   const recurrences = effectiveRecurrences(state.tasks);
   const schedules = new Map(
     state.repeatSchedules.map((entry) => [entry.taskId, entry]),
