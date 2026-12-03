@@ -818,6 +818,25 @@ try {
     .getByRole("button", { name: "完成子任务本次安排：进度子项丙" })
     .click();
   await expect(parentTrack).toHaveAttribute("value", "35");
+  await page.getByRole("button", { name: "进度轮次验证的安排操作" }).click();
+  await page.getByRole("menuitem", { name: "移到近期任务" }).click();
+  const recentRound = page.locator(".recent-tasks .task-card").filter({
+    has: page.getByRole("button", { name: "进度轮次验证", exact: true }),
+  });
+  await expect(recentRound.locator(".recurrence-tag")).toHaveText("重复");
+  await expect(recentRound.getByRole("progressbar")).toHaveAttribute(
+    "value",
+    "35",
+  );
+  await recentRound
+    .getByRole("button", { name: "进度轮次验证的任务操作" })
+    .click();
+  await page.getByRole("menuitem", { name: "加入待推进" }).click();
+  await expect(
+    page.locator(".today-plan").getByRole("progressbar", {
+      name: "进度轮次验证完成进度",
+    }),
+  ).toHaveAttribute("value", "35");
   await expect(manualProgress).toContainText("完成大半");
   const progressBounds = await manualProgress.boundingBox();
   const trackBounds = await manualTrack.boundingBox();

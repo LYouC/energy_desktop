@@ -25,7 +25,7 @@ import type { taskProgressReader } from "../../domain/progress";
 type PlannedChild = Arrangement & { task: Task };
 
 const props = defineProps<{
-  task?: Task;
+  task: Task;
   arrangement: Arrangement;
   readProgress: ReturnType<typeof taskProgressReader>;
   focus?: boolean;
@@ -37,7 +37,7 @@ const props = defineProps<{
   nextTaskId?: string;
   selectable?: boolean;
   selected?: boolean;
-  subtasks?: { item: PlannedChild; depth: number }[];
+  subtasks?: PlannedChild[];
 }>();
 const emit = defineEmits<{
   edit: [task: Task];
@@ -54,23 +54,18 @@ const emit = defineEmits<{
   skip: [item: Arrangement, focusTaskId?: string];
 }>();
 const store = useWorkspace();
-const children = computed(() => (props.subtasks ?? []).map(({ item }) => item));
+const children = computed(() => props.subtasks ?? []);
 const hasPendingChildren = computed(() =>
   children.value.some(({ done }) => !done),
 );
 const progress = computed(() =>
-  props.task
-    ? props.readProgress(
-        props.task,
-        props.arrangement.recurrence ? props.arrangement.date : undefined,
-      )
-    : undefined,
+  props.readProgress(
+    props.task,
+    props.arrangement.recurrence ? props.arrangement.date : undefined,
+  ),
 );
 const childRows = computed(() => {
-  if (
-    props.selectable ||
-    (!progress.value?.automatic && !children.value.length)
-  )
+  if (props.selectable || (!progress.value.automatic && !children.value.length))
     return [];
   const date = props.arrangement.date;
   const rootId = props.arrangement.taskId;
@@ -138,11 +133,7 @@ const childMoves = computed(() => {
     ),
   );
 });
-const title = computed(() => props.task?.title ?? "");
-function arrangementKind(item: Arrangement) {
-  return item.recurrence ? "重复" : "";
-}
-const kindLabel = computed(() => arrangementKind(props.arrangement));
+const title = computed(() => props.task.title);
 const showScope = computed(
   () =>
     !props.arrangement.recurrence && props.arrangement.scope !== title.value,
@@ -153,13 +144,10 @@ const canFocus = computed(
 const canRemove = computed(
   () => !props.arrangement.done || !props.arrangement.recurrence,
 );
-function openDetails(task?: Task) {
-  if (task) emit("edit", task);
-}
 async function toggleCompletion(item: Arrangement, keyboard: boolean) {
   try {
     await store.dispatch(
-      arrangementKind(item)
+      item.recurrence
         ? {
             type: "setOccurrenceDone",
             taskId: item.taskId,
@@ -214,26 +202,25 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
     <span class="select-copy">
       <span class="task-title-line">
         <span class="select-title" :title="title">{{ title }}</span>
-        <span v-if="kindLabel" class="recurrence-tag">{{ kindLabel }}</span>
+        <span v-if="arrangement.recurrence" class="recurrence-tag">重复</span>
         <TaskImportanceBadge
-          v-if="task && !task.startDate && !task.expectedDate"
+          v-if="!task.startDate && !task.expectedDate"
           :importance="task.importance"
         />
         <small
-          v-if="task?.parentId && showScope"
+          v-if="task.parentId && showScope"
           class="task-inline-scope"
           :title="arrangement.scope"
           >{{ arrangement.scope }}</small
         >
       </span>
       <TaskDates
-        v-if="task"
         :start="task.startDate"
         :end="task.expectedDate"
         :importance="task.importance"
       />
       <small
-        v-if="!task?.parentId && showScope"
+        v-if="!task.parentId && showScope"
         class="task-inline-scope"
         :title="arrangement.scope"
         >{{ arrangement.scope }}</small
@@ -260,13 +247,13 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
         <button
           v-else
           class="check"
-          :disabled="!progress?.canChange"
-          :aria-label="`${arrangement.done ? '恢复' : '完成'}${kindLabel ? '本次安排' : '任务'}`"
+          :disabled="!progress.canChange"
+          :aria-label="`${arrangement.done ? '恢复' : '完成'}${arrangement.recurrence ? '本次安排' : '任务'}`"
           :aria-pressed="arrangement.done"
           :title="
             arrangement.done
               ? undefined
-              : !kindLabel
+              : !arrangement.recurrence
                 ? '同时完成各层未完成的一次性子任务'
                 : '同时完成本轮各层子任务'
           "
@@ -287,27 +274,23 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
               "
               data-transfer-from="pending"
               :title="
-                task?.parentId && showScope
+                task.parentId && showScope
                   ? `${title} · ${arrangement.scope}`
                   : title
               "
-              @click="openDetails(task)"
+              @click="emit('edit', task)"
             >
               {{ title }}
             </button>
-            <span v-if="kindLabel" class="recurrence-tag">
-              <Repeat2
-                v-if="arrangement.recurrence"
-                :size="12"
-                aria-hidden="true"
-              />{{ kindLabel }}
+            <span v-if="arrangement.recurrence" class="recurrence-tag">
+              <Repeat2 :size="12" aria-hidden="true" />重复
             </span>
             <TaskImportanceBadge
-              v-if="task && !task.startDate && !task.expectedDate"
+              v-if="!task.startDate && !task.expectedDate"
               :importance="task.importance"
             />
             <small
-              v-if="task?.parentId && showScope"
+              v-if="task.parentId && showScope"
               class="task-inline-scope"
               :title="arrangement.scope"
               >{{ arrangement.scope }}</small
@@ -315,7 +298,6 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
           </div>
           <div
             v-if="
-              task &&
               !task.parentId &&
               !arrangement.recurrence &&
               (task.startDate || task.expectedDate)
@@ -330,7 +312,6 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
           </div>
         </div>
         <TaskMenu
-          v-if="task"
           :task="task"
           arrangement
           @edit="emit('editMenu', $event)"
@@ -376,7 +357,7 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
           >
         </TaskMenu>
         <TaskProgress
-          v-if="task && !task.parentId && progress"
+          v-if="!task.parentId"
           :task="task"
           :progress="progress"
           @choose="
@@ -390,7 +371,7 @@ async function unschedule(item: Arrangement, focusTaskId?: string) {
         />
       </div>
       <p
-        v-if="!task?.parentId && showScope"
+        v-if="!task.parentId && showScope"
         class="stage-goal"
         :title="arrangement.scope"
       >

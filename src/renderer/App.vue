@@ -45,7 +45,7 @@ import ChatPanel from "./components/ChatPanel.vue";
 import AgentLauncher from "./components/AgentLauncher.vue";
 import ModelSettings from "./components/ModelSettings.vue";
 import WindowTitleBar from "./components/WindowTitleBar.vue";
-import { taskGroups, taskGroupRows } from "./lib/taskGroups";
+import { taskGroups, taskGroupItems, taskGroupRows } from "./lib/taskGroups";
 import { deletionOrder, useTaskSelection } from "./composables/taskSelection";
 import { useTaskDrag } from "./composables/taskDrag";
 import { affectedRecurringTasks, recurrenceLabel } from "./lib/recurrence";
@@ -404,11 +404,8 @@ const todayGroups = computed(() =>
       return ancestors.slice(0, ancestors.indexOf(source) + 1);
     },
   ).map(({ item, children }) => {
-    const subtasks = taskGroupRows(children, 1);
-    const ids = new Set([
-      item.taskId,
-      ...subtasks.map(({ item }) => item.taskId),
-    ]);
+    const subtasks = taskGroupItems(children);
+    const ids = new Set([item.taskId, ...subtasks.map(({ taskId }) => taskId)]);
     return { item, subtasks, ids };
   }),
 );
@@ -433,7 +430,7 @@ const completedGroups = computed(() => {
 const todayCompletedCount = computed(() =>
   completedGroups.value.reduce(
     (count, group) =>
-      count + 1 + group.subtasks.filter(({ item }) => item.done).length,
+      count + 1 + group.subtasks.filter(({ done }) => done).length,
     completedRecentTasks.value.length,
   ),
 );
@@ -568,7 +565,7 @@ const historicalUnfinished = computed(
 );
 async function openEditor(task: Task, trigger = document.activeElement) {
   if (!editor.value && trigger instanceof HTMLElement) editorTrigger = trigger;
-  editor.value = JSON.parse(JSON.stringify(task));
+  editor.value = task;
   await nextTick();
   detailPage.value?.scrollTo(0, 0);
   const focusTarget = tasksById.value.has(task.id)
@@ -1093,9 +1090,7 @@ async function energy(event: Event) {
         </template>
         <template v-else-if="view === 'all'"
           ><header class="page-heading">
-            <div class="page-heading-copy">
-              <h1 tabindex="-1">所有任务</h1>
-            </div>
+            <h1 tabindex="-1">所有任务</h1>
             <div class="page-actions">
               <Button v-if="!selecting" variant="outline" @click="addTask"
                 ><Plus :size="15" />添加任务</Button
@@ -1108,6 +1103,12 @@ async function energy(event: Event) {
             </div>
           </header>
           <div class="task-list-filters">
+            <label class="search"
+              ><Search :size="15" aria-hidden="true" /><input
+                v-model="search"
+                placeholder="搜索任务"
+                aria-label="搜索任务"
+            /></label>
             <select
               v-model="typeFilter"
               class="task-list-filter"
@@ -1142,12 +1143,6 @@ async function energy(event: Event) {
               <option value="done">已完成</option>
               <option value="incomplete">未完成</option>
             </select>
-            <label class="search"
-              ><Search :size="15" /><input
-                v-model="search"
-                placeholder="搜索任务"
-                aria-label="搜索任务"
-            /></label>
           </div>
           <ManageBar
             v-if="selecting"
@@ -1246,19 +1241,8 @@ async function energy(event: Event) {
                     :size="17"
                     aria-hidden="true"
                   />
-                  <CircleCheck
-                    v-else-if="
-                      doneToday ||
-                      doneThisRound ||
-                      (isTaskDone(task) && !store.recurrences.get(task.id))
-                    "
-                    :size="17"
-                  />
-                  <span
-                    v-else-if="store.recurrences.has(task.id)"
-                    class="list-dot"
-                    aria-hidden="true"
-                  ></span>
+                  <CircleCheck v-else-if="doneThisRound" :size="17" />
+                  <span v-else class="list-dot" aria-hidden="true"></span>
                 </template>
                 <span
                   class="list-task-name"
@@ -1290,6 +1274,7 @@ async function energy(event: Event) {
                         Boolean(
                           task.expectedDate &&
                           task.expectedDate < date &&
+                          !task.parentId &&
                           !isTaskDone(task) &&
                           !arrangedTodayIds.has(task.id),
                         )

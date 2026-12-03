@@ -1,7 +1,7 @@
 import type { Task } from "../../domain/model";
 import { taskAncestorIds } from "../../domain/recurrence";
 
-export type TaskGroup<T> = { item: T; children: TaskGroup<T>[] };
+type TaskGroup<T> = { item: T; children: TaskGroup<T>[] };
 
 export function taskGroups<T>(
   items: T[],
@@ -21,6 +21,13 @@ export function taskGroups<T>(
     else roots.push(group);
   }
   return roots;
+}
+
+export function taskGroupItems<T>(groups: TaskGroup<T>[]): T[] {
+  return groups.flatMap(({ item, children }) => [
+    item,
+    ...taskGroupItems(children),
+  ]);
 }
 
 export function taskGroupRows<T>(

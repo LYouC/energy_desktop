@@ -362,9 +362,11 @@ try {
   await expect(completedPreview).toBeHidden();
   await completedReading.getByText("展开子任务", { exact: true }).click();
   await expect(completedPreview).toBeVisible();
-  await expect(
-    completedReading.getByRole("button", { name: "恢复子任务：核对资料来源" }),
-  ).toBeDisabled();
+  const completedChildCheck = completedReading.getByRole("button", {
+    name: "恢复子任务：核对资料来源",
+  });
+  await expect(completedChildCheck).toBeDisabled();
+  await expect(completedChildCheck).toHaveCSS("opacity", "1");
   const blog = completed.locator("article").filter({ hasText: "写博客" });
   await blog.getByRole("button", { name: "恢复任务", exact: true }).click();
   await expect(focus).toContainText("写博客");

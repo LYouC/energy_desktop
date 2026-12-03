@@ -28,7 +28,9 @@ const emit = defineEmits<{
   history: [id: string];
   changeProgress: [taskId: string, stage: ProgressStage, due?: string];
 }>();
-const progress = computed(() => props.readProgress(props.task));
+const progress = computed(() =>
+  props.readProgress(props.task, props.recurring ? props.date : undefined),
+);
 </script>
 
 <template>
@@ -47,9 +49,9 @@ const progress = computed(() => props.readProgress(props.task));
         <SquareCheck v-if="done" :size="17" aria-hidden="true" />
         <Square v-else :size="17" aria-hidden="true" />
       </button>
-      <span v-else class="unplanned-repeat" aria-label="重复任务" role="img"
-        ><Repeat2 :size="17" aria-hidden="true"
-      /></span>
+      <span v-else class="child-check" aria-label="已暂移当天安排" role="img">
+        <span class="list-dot" aria-hidden="true"></span>
+      </span>
       <div class="task-info">
         <div class="task-title-line">
           <button
@@ -63,6 +65,9 @@ const progress = computed(() => props.readProgress(props.task));
           >
             {{ task.title }}
           </button>
+          <span v-if="recurring" class="recurrence-tag">
+            <Repeat2 :size="12" aria-hidden="true" />重复
+          </span>
           <TaskImportanceBadge
             v-if="!task.startDate && !task.expectedDate"
             :importance="task.importance"

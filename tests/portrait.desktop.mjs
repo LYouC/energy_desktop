@@ -209,6 +209,9 @@ try {
 
   await all.click();
   const search = page.getByRole("textbox", { name: "搜索任务" });
+  await search.focus();
+  await page.keyboard.press("Tab");
+  await expect(page.getByLabel("按任务类型筛选")).toBeFocused();
   await search.fill("未来");
   const result = page.locator(".task-list-row");
   await result.click();

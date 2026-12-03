@@ -3,9 +3,6 @@ body {
   font-size: 14px;
   overflow: hidden;
 }
-.window-titlebar {
-  background: var(--bg);
-}
 :is(.main-scroll, .detail-page, .chat-scroll, .modal-content, .presets) {
   scrollbar-width: thin;
   scrollbar-color: var(--control) transparent;
@@ -87,7 +84,6 @@ body {
   border-radius: 50%;
   background: currentColor;
 }
-.energy-pill[data-energy="尚未说明"] .energy-dot,
 .energy-pill[data-energy="unset"] .energy-dot {
   background: transparent;
   border: 1px solid currentColor;
@@ -221,7 +217,6 @@ body {
 .portrait-shell .task-list-filters .search {
   width: auto;
   grid-column: 1 / -1;
-  grid-row: 1;
   min-height: 42px;
 }
 .portrait-shell .search input {
@@ -340,56 +335,12 @@ body {
 .agent-sheet .chat {
   width: 100%;
 }
-.agent-sheet .chat-header {
-  height: 54px;
-  padding-inline: 13px 8px;
-}
 .agent-sheet .chat-header .row {
   gap: 0;
 }
 .agent-sheet .chat-header .icon-button {
   width: 36px;
   height: 37px;
-}
-.agent-sheet .chat-scroll {
-  padding: 12px 15px;
-  overscroll-behavior: contain;
-}
-.agent-sheet .chat-welcome {
-  margin-top: 2px;
-}
-.agent-sheet .chat-bottom {
-  padding: 8px 13px 10px;
-  border-top: 1px solid var(--line);
-}
-.agent-sheet .presets {
-  flex-wrap: nowrap;
-  gap: 4px;
-  overflow-x: auto;
-  margin-bottom: 6px;
-  padding: 3px 2px;
-}
-.agent-sheet .presets button {
-  flex: none;
-  min-height: 29px;
-  padding-inline: 4px;
-}
-.agent-sheet .composer {
-  padding: 8px 10px;
-}
-.agent-sheet .composer textarea {
-  max-height: 70px;
-  resize: none;
-}
-.agent-sheet .composer-bottom {
-  margin-top: 0;
-}
-.agent-sheet .context-link {
-  font-size: 11px;
-}
-.agent-sheet .send {
-  width: 36px;
-  height: 34px;
 }
 .detail-page {
   overflow: auto;
@@ -674,12 +625,6 @@ body {
 .model-settings-row small {
   display: block;
   color: var(--muted);
-}
-.modal-content {
-  padding: 16px;
-}
-.loading {
-  padding: 35px;
 }
 
 @media (prefers-reduced-motion: reduce) {

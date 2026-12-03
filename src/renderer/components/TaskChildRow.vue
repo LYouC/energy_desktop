@@ -72,6 +72,15 @@ async function toggleCompletion(keyboard: boolean) {
         aria-label="已停止重复"
       />
     </span>
+    <span
+      v-else-if="repeating && !done && !progress.canChange"
+      class="child-check"
+      role="img"
+      aria-label="等待当天安排"
+      title="等待当天安排"
+    >
+      <span class="list-dot" aria-hidden="true"></span>
+    </span>
     <button
       v-else
       type="button"
@@ -96,7 +105,7 @@ async function toggleCompletion(keyboard: boolean) {
       >
         {{ task.title }}
       </button>
-      <span v-if="arrangement?.recurrence" class="recurrence-tag">重复</span>
+      <span v-if="repeating" class="recurrence-tag">重复</span>
       <TaskImportanceBadge :importance="task.importance" />
       <small v-if="scope" class="task-inline-scope" :title="scope">{{
         scope
